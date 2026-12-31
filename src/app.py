@@ -271,6 +271,54 @@ def exercise_demo_html(exercise_name: str, playing: bool = True) -> str:
           </div>
         </div>
         """
+    if motion == "plank":
+        return f"""
+        <style>
+          .mfitness-plank-demo {{ border: 1px solid #e5e7eb; border-radius: 18px; padding: 18px;
+            background: linear-gradient(135deg, #fff7ed, #ffffff); overflow: hidden; }}
+          .mfitness-plank-demo h3 {{ margin: 0 0 4px; color: #171717; }}
+          .mfitness-plank-demo p {{ margin: 0 0 12px; color: #525252; }}
+          .mfitness-plank-stage {{ position: relative; height: 330px; border-radius: 14px;
+            background: #f4f4f5; display: flex; justify-content: center; align-items: center; overflow: hidden; }}
+          .mfitness-plank-stage::after {{ content: ''; position: absolute; left: 12%; right: 12%; bottom: 62px;
+            height: 3px; background: #fb923c; border-radius: 99px; box-shadow: 0 0 0 5px #fed7aa; }}
+          .mfitness-plank-demo svg {{ width: 430px; height: 260px; z-index: 1; overflow: visible; }}
+          .mfitness-plank-demo .body {{ stroke: #2563eb; stroke-width: 18; stroke-linecap: round; fill: none; }}
+          .mfitness-plank-demo .limb {{ stroke: #202124; stroke-width: 9; stroke-linecap: round; fill: none; }}
+          .mfitness-plank-demo .skin {{ fill: #c9855d; stroke: #202124; stroke-width: 4; }}
+          .mfitness-plank-demo .mat {{ stroke: #f97316; stroke-width: 6; stroke-linecap: round; }}
+          .mfitness-plank-demo .plank-hip {{ transform-box: fill-box; transform-origin: center; }}
+          .mfitness-plank-demo-playing .plank-hip {{ animation: plankHip 4.8s ease-in-out infinite; }}
+          .mfitness-plank-demo-paused .plank-hip {{ animation: none; }}
+          @keyframes plankHip {{ 0%, 100% {{ transform: translateY(0); }} 50% {{ transform: translateY(7px); }} }}
+          .mfitness-plank-demo .motion-label {{ position: absolute; top: 14px; right: 14px; z-index: 2;
+            padding: 5px 9px; border-radius: 999px; background: #171717; color: white; font-size: 12px; }}
+        </style>
+        <div class="mfitness-plank-demo {animation_class}">
+          <h3>{title} · realistic alignment preview</h3>
+          <p>{safe_cue}</p>
+          <div class="mfitness-plank-stage">
+            <span class="motion-label">{'▶ Playing' if playing else '❚❚ Paused'}</span>
+            <svg viewBox="0 0 430 260" role="img" aria-label="Side-view male athlete forearm plank posture">
+              <line class="mat" x1="38" y1="202" x2="392" y2="202"/>
+              <circle class="skin" cx="79" cy="99" r="20"/>
+              <line class="body" x1="101" y1="115" x2="214" y2="137"/>
+              <g class="plank-hip">
+                <circle class="skin" cx="214" cy="137" r="13"/>
+                <line class="limb" x1="214" y1="143" x2="295" y2="159"/>
+                <line class="limb" x1="295" y1="159" x2="360" y2="177"/>
+                <line class="limb" x1="360" y1="177" x2="382" y2="199"/>
+              </g>
+              <line class="limb" x1="104" y1="122" x2="77" y2="171"/>
+              <line class="limb" x1="77" y1="171" x2="77" y2="199"/>
+              <line class="limb" x1="77" y1="199" x2="112" y2="199"/>
+              <line class="limb" x1="113" y1="123" x2="95" y2="171"/>
+              <line class="limb" x1="95" y1="171" x2="95" y2="199"/>
+              <line class="limb" x1="95" y1="199" x2="128" y2="199"/>
+            </svg>
+          </div>
+        </div>
+        """
     return f"""
     <style>
       .mfitness-demo {{
