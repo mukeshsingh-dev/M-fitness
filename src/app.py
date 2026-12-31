@@ -271,6 +271,63 @@ def exercise_demo_html(exercise_name: str, playing: bool = True) -> str:
           </div>
         </div>
         """
+    if motion == "hinge":
+        return f"""
+        <style>
+          .mfitness-deadlift-demo {{ border: 1px solid #e5e7eb; border-radius: 18px; padding: 18px;
+            background: linear-gradient(135deg, #fff7ed, #ffffff); overflow: hidden; }}
+          .mfitness-deadlift-demo h3 {{ margin: 0 0 4px; color: #171717; }}
+          .mfitness-deadlift-demo p {{ margin: 0 0 12px; color: #525252; }}
+          .mfitness-deadlift-stage {{ position: relative; height: 330px; border-radius: 14px;
+            background: #f4f4f5; display: flex; justify-content: center; align-items: center; overflow: hidden; }}
+          .mfitness-deadlift-stage::after {{ content: ''; position: absolute; left: 12%; right: 12%; bottom: 52px;
+            height: 3px; background: #fb923c; border-radius: 99px; box-shadow: 0 0 0 5px #fed7aa; }}
+          .mfitness-deadlift-demo svg {{ width: 430px; height: 270px; z-index: 1; overflow: visible; }}
+          .mfitness-deadlift-demo .body {{ stroke: #2563eb; stroke-width: 18; stroke-linecap: round; fill: none; }}
+          .mfitness-deadlift-demo .limb {{ stroke: #202124; stroke-width: 9; stroke-linecap: round; fill: none; }}
+          .mfitness-deadlift-demo .skin {{ fill: #c9855d; stroke: #202124; stroke-width: 4; }}
+          .mfitness-deadlift-demo .barbell {{ stroke: #f97316; stroke-width: 6; stroke-linecap: round; fill: none; }}
+          .mfitness-deadlift-demo .plate {{ fill: #202124; stroke: #f97316; stroke-width: 4; }}
+          .mfitness-deadlift-demo .deadlift-body {{ transform-box: view-box; transform-origin: 205px 150px; }}
+          .mfitness-deadlift-demo .deadlift-bar {{ transform-box: view-box; transform-origin: 205px 150px; }}
+          .mfitness-deadlift-demo-playing .deadlift-body {{ animation: deadliftHinge 5.2s ease-in-out infinite; }}
+          .mfitness-deadlift-demo-playing .deadlift-bar {{ animation: deadliftBar 5.2s ease-in-out infinite; }}
+          .mfitness-deadlift-demo-paused .deadlift-body, .mfitness-deadlift-demo-paused .deadlift-bar {{ animation: none; }}
+          @keyframes deadliftHinge {{ 0%, 18%, 82%, 100% {{ transform: rotate(0deg) translate(0, 0); }}
+            50% {{ transform: rotate(17deg) translate(-5px, 18px); }} }}
+          @keyframes deadliftBar {{ 0%, 18%, 82%, 100% {{ transform: translate(0, 0); }}
+            50% {{ transform: translate(-5px, 52px); }} }}
+          .mfitness-deadlift-demo .motion-label {{ position: absolute; top: 14px; right: 14px; z-index: 2;
+            padding: 5px 9px; border-radius: 999px; background: #171717; color: white; font-size: 12px; }}
+        </style>
+        <div class="mfitness-deadlift-demo {animation_class}">
+          <h3>{title} · realistic hip-hinge preview</h3>
+          <p>{safe_cue}</p>
+          <div class="mfitness-deadlift-stage">
+            <span class="motion-label">{'▶ Playing' if playing else '❚❚ Paused'}</span>
+            <svg viewBox="0 0 430 270" role="img" aria-label="Side-view male athlete performing a Romanian deadlift with a neutral spine">
+              <g class="deadlift-body">
+                <circle class="skin" cx="112" cy="66" r="20"/>
+                <line class="body" x1="129" y1="83" x2="188" y2="139"/>
+                <circle class="skin" cx="188" cy="139" r="13"/>
+                <line class="limb" x1="188" y1="145" x2="208" y2="194"/>
+                <line class="limb" x1="208" y1="194" x2="210" y2="226"/>
+                <line class="limb" x1="210" y1="226" x2="242" y2="226"/>
+                <line class="limb" x1="188" y1="145" x2="230" y2="185"/>
+                <line class="limb" x1="230" y1="185" x2="248" y2="226"/>
+                <line class="limb" x1="248" y1="226" x2="280" y2="226"/>
+                <line class="limb" x1="140" y1="94" x2="170" y2="145"/>
+                <line class="limb" x1="170" y1="145" x2="188" y2="176"/>
+              </g>
+              <g class="deadlift-bar">
+                <line class="barbell" x1="155" y1="178" x2="290" y2="178"/>
+                <circle class="plate" cx="151" cy="178" r="18"/><circle class="plate" cx="294" cy="178" r="18"/>
+                <line class="barbell" x1="143" y1="178" x2="302" y2="178"/>
+              </g>
+            </svg>
+          </div>
+        </div>
+        """
     if motion == "plank":
         return f"""
         <style>
