@@ -376,6 +376,88 @@ def exercise_demo_html(exercise_name: str, playing: bool = True) -> str:
           </div>
         </div>
         """
+    if motion in {"press", "pull", "row", "raise", "lunge", "climber", "pushdown", "curl", "stretch", "bridge", "swing"}:
+        scenes = {
+            "press": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a controlled dumbbell bench press">
+              <rect x="110" y="172" width="220" height="12" rx="6" fill="#52525b"/>
+              <line class="limb" x1="120" y1="184" x2="110" y2="222"/><line class="limb" x1="310" y1="184" x2="320" y2="222"/>
+              <circle class="skin" cx="140" cy="128" r="19"/><line class="body" x1="158" y1="139" x2="255" y2="160"/>
+              <line class="limb press-arm" x1="178" y1="143" x2="188" y2="104"/><line class="limb press-arm" x1="248" y1="158" x2="258" y2="112"/>
+              <g class="bench-bar"><line class="barbell" x1="170" y1="92" x2="275" y2="92"/><circle class="plate" cx="164" cy="92" r="13"/><circle class="plate" cx="281" cy="92" r="13"/></g>
+              <line class="limb" x1="255" y1="160" x2="302" y2="190"/><line class="limb" x1="302" y1="190" x2="324" y2="218"/>
+            </svg>''',
+            "pull": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a controlled lat pulldown">
+              <line class="barbell" x1="104" y1="42" x2="325" y2="42"/><line class="barbell" x1="214" y1="42" x2="214" y2="74"/>
+              <g class="pull-handle"><line class="barbell" x1="156" y1="76" x2="272" y2="76"/><line class="limb" x1="174" y1="82" x2="185" y2="116"/><line class="limb" x1="255" y1="82" x2="244" y2="116"/></g>
+              <circle class="skin" cx="214" cy="95" r="20"/><line class="body" x1="214" y1="120" x2="214" y2="188"/>
+              <line class="limb" x1="214" y1="188" x2="174" y2="232"/><line class="limb" x1="214" y1="188" x2="254" y2="232"/>
+              <line class="limb" x1="174" y1="232" x2="155" y2="232"/><line class="limb" x1="254" y1="232" x2="273" y2="232"/>
+              <rect x="150" y="236" width="128" height="9" rx="4" fill="#52525b"/>
+            </svg>''',
+            "row": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a seated cable row with a neutral spine">
+              <rect x="70" y="222" width="220" height="10" rx="5" fill="#52525b"/><circle class="skin" cx="130" cy="84" r="20"/>
+              <line class="body" x1="146" y1="103" x2="160" y2="170"/><line class="limb" x1="160" y1="170" x2="130" y2="222"/><line class="limb" x1="160" y1="170" x2="190" y2="222"/>
+              <g class="row-handle"><line class="limb" x1="151" y1="116" x2="205" y2="152"/><line class="limb" x1="169" y1="116" x2="205" y2="152"/><line class="barbell" x1="204" y1="145" x2="236" y2="145"/></g>
+              <line class="barbell" x1="236" y1="145" x2="350" y2="145"/><rect x="350" y="122" width="8" height="52" fill="#52525b"/>
+            </svg>''',
+            "raise": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a dumbbell lateral raise">
+              <circle class="skin" cx="215" cy="50" r="20"/><line class="body" x1="215" y1="75" x2="215" y2="164"/>
+              <g class="raise-arms"><line class="limb" x1="202" y1="88" x2="153" y2="126"/><line class="limb" x1="228" y1="88" x2="277" y2="126"/><circle class="plate" cx="147" cy="131" r="10"/><circle class="plate" cx="283" cy="131" r="10"/></g>
+              <line class="limb" x1="215" y1="164" x2="184" y2="230"/><line class="limb" x1="215" y1="164" x2="246" y2="230"/><line class="limb" x1="170" y1="230" x2="198" y2="230"/><line class="limb" x1="232" y1="230" x2="260" y2="230"/>
+            </svg>''',
+            "lunge": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a controlled walking lunge">
+              <circle class="skin" cx="190" cy="52" r="20"/><line class="body" x1="190" y1="76" x2="190" y2="150"/>
+              <g class="lunge-body"><line class="limb" x1="190" y1="148" x2="145" y2="190"/><line class="limb" x1="145" y1="190" x2="105" y2="228"/><line class="limb" x1="190" y1="148" x2="245" y2="190"/><line class="limb" x1="245" y1="190" x2="315" y2="228"/><line class="limb" x1="90" y1="230" x2="120" y2="230"/><line class="limb" x1="300" y1="230" x2="330" y2="230"/></g>
+              <line class="limb" x1="177" y1="86" x2="135" y2="130"/><line class="limb" x1="203" y1="86" x2="245" y2="130"/>
+            </svg>''',
+            "climber": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing controlled mountain climbers">
+              <circle class="skin" cx="94" cy="92" r="18"/><line class="body" x1="112" y1="103" x2="250" y2="145"/>
+              <line class="limb" x1="125" y1="108" x2="92" y2="185"/><line class="limb" x1="92" y1="185" x2="72" y2="222"/><line class="limb" x1="146" y1="115" x2="112" y2="185"/><line class="limb" x1="112" y1="185" x2="93" y2="222"/>
+              <g class="climber-knee"><line class="limb" x1="250" y1="145" x2="185" y2="165"/><line class="limb" x1="185" y1="165" x2="150" y2="222"/></g>
+              <line class="limb" x1="250" y1="145" x2="320" y2="190"/><line class="limb" x1="320" y1="190" x2="352" y2="222"/>
+            </svg>''',
+            "pushdown": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a cable triceps pushdown">
+              <line class="barbell" x1="215" y1="28" x2="215" y2="70"/><circle class="skin" cx="215" cy="67" r="20"/><line class="body" x1="215" y1="91" x2="215" y2="174"/>
+              <line class="limb" x1="202" y1="99" x2="186" y2="137"/><g class="pushdown-forearms"><line class="limb" x1="186" y1="137" x2="186" y2="185"/></g><line class="limb" x1="228" y1="99" x2="244" y2="137"/><g class="pushdown-forearms"><line class="limb" x1="244" y1="137" x2="244" y2="185"/></g>
+              <line class="barbell" x1="174" y1="185" x2="256" y2="185"/><line class="limb" x1="215" y1="174" x2="185" y2="232"/><line class="limb" x1="215" y1="174" x2="245" y2="232"/><line class="limb" x1="170" y1="232" x2="198" y2="232"/><line class="limb" x1="232" y1="232" x2="260" y2="232"/>
+            </svg>''',
+            "curl": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing controlled dumbbell biceps curls">
+              <circle class="skin" cx="215" cy="50" r="20"/><line class="body" x1="215" y1="75" x2="215" y2="166"/>
+              <line class="limb" x1="202" y1="91" x2="170" y2="145"/><g class="curl-forearms"><line class="limb" x1="170" y1="145" x2="183" y2="100"/><circle class="plate" cx="184" cy="94" r="10"/></g>
+              <line class="limb" x1="228" y1="91" x2="260" y2="145"/><g class="curl-forearms"><line class="limb" x1="260" y1="145" x2="247" y2="100"/><circle class="plate" cx="246" cy="94" r="10"/></g>
+              <line class="limb" x1="215" y1="166" x2="184" y2="230"/><line class="limb" x1="215" y1="166" x2="246" y2="230"/><line class="limb" x1="170" y1="230" x2="198" y2="230"/><line class="limb" x1="232" y1="230" x2="260" y2="230"/>
+            </svg>''',
+            "stretch": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a half-kneeling hip flexor stretch">
+              <circle class="skin" cx="215" cy="58" r="20"/><line class="body" x1="215" y1="82" x2="215" y2="152"/>
+              <line class="limb" x1="202" y1="94" x2="172" y2="138"/><line class="limb" x1="228" y1="94" x2="258" y2="138"/><line class="limb" x1="215" y1="152" x2="165" y2="186"/><line class="limb" x1="165" y1="186" x2="117" y2="222"/><line class="limb" x1="215" y1="152" x2="265" y2="185"/><line class="limb" x1="265" y1="185" x2="315" y2="222"/><line class="limb" x1="100" y1="224" x2="130" y2="224"/><line class="limb" x1="300" y1="224" x2="330" y2="224"/>
+            </svg>''',
+            "bridge": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a controlled glute bridge">
+              <circle class="skin" cx="91" cy="161" r="19"/><line class="body" x1="110" y1="164" x2="222" y2="137"/><g class="bridge-hip"><circle class="skin" cx="222" cy="137" r="12"/><line class="limb" x1="222" y1="145" x2="280" y2="186"/><line class="limb" x1="280" y1="186" x2="315" y2="222"/></g>
+              <line class="limb" x1="222" y1="137" x2="170" y2="196"/><line class="limb" x1="170" y1="196" x2="145" y2="222"/><line class="limb" x1="132" y1="224" x2="160" y2="224"/><line class="limb" x1="302" y1="224" x2="330" y2="224"/>
+            </svg>''',
+            "swing": '''<svg viewBox="0 0 430 270" role="img" aria-label="Male athlete performing a controlled kettlebell swing">
+              <circle class="skin" cx="120" cy="58" r="20"/><g class="swing-body"><line class="body" x1="137" y1="78" x2="205" y2="143"/><circle class="skin" cx="205" cy="143" r="12"/>
+              <line class="limb" x1="205" y1="143" x2="178" y2="192"/><line class="limb" x1="178" y1="192" x2="155" y2="230"/><line class="limb" x1="205" y1="143" x2="245" y2="192"/><line class="limb" x1="245" y1="192" x2="270" y2="230"/>
+              <line class="limb" x1="150" y1="96" x2="185" y2="145"/><line class="limb" x1="160" y1="90" x2="185" y2="145"/></g>
+              <g class="swing-kb"><circle class="plate" cx="185" cy="176" r="18"/><path class="barbell" d="M174 164 Q185 145 196 164"/></g>
+              <line class="limb" x1="140" y1="230" x2="170" y2="230"/><line class="limb" x1="255" y1="230" x2="285" y2="230"/>
+            </svg>''',
+        }
+        scene_svg = scenes[motion]
+        return f"""
+        <style>
+          .mfitness-scene-demo {{ border: 1px solid #e5e7eb; border-radius: 18px; padding: 18px; background: linear-gradient(135deg, #fff7ed, #ffffff); overflow: hidden; }}
+          .mfitness-scene-demo h3 {{ margin: 0 0 4px; color: #171717; }} .mfitness-scene-demo p {{ margin: 0 0 12px; color: #525252; }}
+          .mfitness-scene-stage {{ position: relative; height: 330px; border-radius: 14px; background: #f4f4f5; display: flex; justify-content: center; align-items: center; overflow: hidden; }}
+          .mfitness-scene-stage::after {{ content: ''; position: absolute; left: 12%; right: 12%; bottom: 30px; height: 3px; background: #fb923c; border-radius: 99px; box-shadow: 0 0 0 5px #fed7aa; }}
+          .mfitness-scene-demo svg {{ width: 430px; height: 270px; z-index: 1; overflow: visible; }} .body {{ stroke: #2563eb; stroke-width: 18; stroke-linecap: round; fill: none; }} .limb {{ stroke: #202124; stroke-width: 9; stroke-linecap: round; fill: none; }} .skin {{ fill: #c9855d; stroke: #202124; stroke-width: 4; }} .barbell {{ stroke: #f97316; stroke-width: 6; stroke-linecap: round; fill: none; }} .plate {{ fill: #202124; stroke: #f97316; stroke-width: 4; }}
+          .motion-label {{ position: absolute; top: 14px; right: 14px; z-index: 2; padding: 5px 9px; border-radius: 999px; background: #171717; color: white; font-size: 12px; }}
+          .mfitness-scene-demo-playing .bench-bar {{ animation: benchPress 3.8s ease-in-out infinite; }} .mfitness-scene-demo-playing .pull-handle {{ animation: pulldown 3.8s ease-in-out infinite; }} .mfitness-scene-demo-playing .row-handle {{ animation: cableRow 3.8s ease-in-out infinite; }} .mfitness-scene-demo-playing .raise-arms {{ animation: lateralRaise 3.8s ease-in-out infinite; transform-box: view-box; transform-origin: 215px 90px; }} .mfitness-scene-demo-playing .lunge-body {{ animation: lunge 3.8s ease-in-out infinite; transform-box: view-box; transform-origin: 190px 148px; }} .mfitness-scene-demo-playing .climber-knee {{ animation: climb 2.6s ease-in-out infinite; transform-box: view-box; transform-origin: 250px 145px; }} .mfitness-scene-demo-playing .pushdown-forearms {{ animation: pushdown 3.8s ease-in-out infinite; transform-box: view-box; transform-origin: 215px 137px; }} .mfitness-scene-demo-playing .curl-forearms {{ animation: curl 3.8s ease-in-out infinite; transform-box: view-box; transform-origin: 215px 145px; }} .mfitness-scene-demo-playing .bridge-hip {{ animation: bridge 3.8s ease-in-out infinite; transform-box: view-box; transform-origin: 222px 137px; }} .mfitness-scene-demo-playing .swing-kb {{ animation: swing 3.8s ease-in-out infinite; transform-box: view-box; transform-origin: 185px 176px; }}
+          .mfitness-scene-demo-paused * {{ animation: none !important; }}
+          @keyframes benchPress {{ 0%,100% {{ transform: translateY(0); }} 50% {{ transform: translateY(30px); }} }} @keyframes pulldown {{ 0%,100% {{ transform: translateY(0); }} 50% {{ transform: translateY(38px); }} }} @keyframes cableRow {{ 0%,100% {{ transform: translateX(0); }} 50% {{ transform: translateX(-38px); }} }} @keyframes lateralRaise {{ 0%,100% {{ transform: rotate(0deg); }} 50% {{ transform: rotate(-18deg); }} }} @keyframes lunge {{ 0%,100% {{ transform: translateY(0); }} 50% {{ transform: translateY(17px); }} }} @keyframes climb {{ 0%,100% {{ transform: rotate(0deg); }} 50% {{ transform: rotate(-35deg); }} }} @keyframes pushdown {{ 0%,100% {{ transform: rotate(0deg); }} 50% {{ transform: rotate(42deg); }} }} @keyframes curl {{ 0%,100% {{ transform: rotate(0deg); }} 50% {{ transform: rotate(-55deg); }} }} @keyframes bridge {{ 0%,100% {{ transform: translateY(17px); }} 50% {{ transform: translateY(-9px); }} }} @keyframes swing {{ 0%,100% {{ transform: translate(0, 20px); }} 50% {{ transform: translate(48px, -58px); }} }}
+        </style>
+        <div class="mfitness-scene-demo {animation_class}"><h3>{title} · human movement preview</h3><p>{safe_cue}</p><div class="mfitness-scene-stage"><span class="motion-label">{'▶ Playing' if playing else '❚❚ Paused'}</span>{scene_svg}</div></div>
+        """
     return f"""
     <style>
       .mfitness-demo {{
