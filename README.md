@@ -17,7 +17,8 @@
 - Persistent storage with **SQLite**
 - Persistent chat history
 - Browser-based interface with **Gradio**
-- Separate **Exercise Library** page with search and filters for muscle group, equipment, and training type
+- Separate **Exercise Library** page with photorealistic studio animations, anatomical muscle impact heatmaps, and filters for muscle group, equipment, and training type
+- **Personal Guide Training** tab with custom body goals (Bulky / Lean / Recomp / Strength), personalized Veg / Non-Veg / Eggetarian meal plans, 15/30/45/60/90-day schedules, daily check-in tracking, and Nightly Planned vs. Achieved reports
 - Containerized setup with **Docker Compose**
 
 ---
@@ -33,7 +34,7 @@
 
 - **App UI**: Gradio ChatInterface
 - **LLM Orchestration**: LangChain agent + tools
-- **Model Provider**: Google Gemini (The default model is `gemini-2.0-flash`, but it can be changed with the `MODEL` environment variable)
+- **Model Provider**: Google Gemini (default `gemini-helium`, configurable via `MODEL` or the in-app **API & Model Settings** panel, plus a built-in Local Mode fallback when no API key is set)
 - **Database**: SQLite (`fitness.db`)
 - **Runtime/Packaging**: Python 3.11 + uv + Docker
 
@@ -85,18 +86,18 @@
 ### Clone the repo
 
 ```sh
-git clone https://github.com/BozhidarMindov/arlo-gym-nutrition-assistant.git
+git clone https://github.com/mukeshsingh-dev/M-fitness.git
 ```
 
 ### Environment Variables (`.env`)
 
-Create `.env` in the project root (used by both Local and Docker setup):
+Copy `.env.example` to `.env` in the project root (or enter your key directly in the in-app **API & Model Settings** panel):
 
 ```dotenv
-GEMINI_API_KEY=<your_key> # Required (GOOGLE_API_KEY also works)
-GRADIO_SECRET=<your_secret> # Required for a persistent chat history
-GRADIO_STORAGE_KEY=<your_storage_key> # Required for a persistent chat history
-MODEL=<desired_gemini_model> # Optional (default=gemini-2.0-flash)
+GEMINI_API_KEY=<your_key> # Optional for Local Mode; required for full Gemini AI coaching (GOOGLE_API_KEY also works)
+GRADIO_SECRET=<your_secret> # Optional: for encrypted persistent chat history
+GRADIO_STORAGE_KEY=<your_storage_key> # Optional: for persistent chat history
+MODEL=gemini-helium # Optional (default=gemini-helium; also supports gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon, gemini-3.5-flash-lite)
 FITNESS_DB_PATH=<desired_db_path> # Optional (default=fitness.db)
 GRADIO_TEMP_DIR=<optional_temp_dir> # Optional (Random is used by default)
 ```
