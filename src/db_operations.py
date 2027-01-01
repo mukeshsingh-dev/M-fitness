@@ -1,20 +1,53 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
 import json
 import os
 import sqlite3
-from contextlib import contextmanager
-from datetime import datetime, timezone
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 DB_PATH = os.environ.get("FITNESS_DB_PATH", "fitness.db")
+
+_CURRENT_USER_ID: ContextVar[str] = ContextVar("mfitness_user_id", default="default")
+
+
+def set_current_user_id(user_id: Optional[str]) -> str:
+    """Bind the active request's private user_id (defaults to 'default')."""
+    cleaned = (user_id or "").strip()[:64] or "default"
+    _CURRENT_USER_ID.set(cleaned)
+    return cleaned
+
+
+def get_current_user_id() -> str:
+    return _CURRENT_USER_ID.get()
+
+
+def _resolve_db_path() -> str:
+    """Return a writable SQLite path (falls back to temp dir if configured path isn't writable)."""
+    global DB_PATH
+    target = os.environ.get("FITNESS_DB_PATH") or DB_PATH or "fitness.db"
+    parent = os.path.dirname(target)
+    try:
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        # Quick writability check if file/dir exists
+        if parent and not os.access(parent, os.W_OK):
+            raise PermissionError(parent)
+        DB_PATH = target
+        return DB_PATH
+    except OSError:
+        fallback = os.path.join(tempfile.gettempdir(), "mfitness_data", "fitness.db")
+        os.makedirs(os.path.dirname(fallback), exist_ok=True)
+        DB_PATH = fallback
+        return DB_PATH
 
 
 @contextmanager
 def get_conn():
     """Get a database connection."""
-    parent = os.path.dirname(DB_PATH)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    db_file = _resolve_db_path()
+    conn = sqlite3.connect(db_file)
     conn.execute("PRAGMA foreign_keys = ON;")
     try:
         yield conn
@@ -26,12 +59,19 @@ def get_conn():
         conn.close()
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
+    cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if col not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
 def init_db():
-    """Initialize the database."""
+    """Initialize the database and apply backward-compatible multi-user migrations."""
     with get_conn() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS workouts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL DEFAULT 'default',
                 workout_date TEXT NOT NULL,
                 notes TEXT,
                 created_at TEXT NOT NULL
@@ -54,6 +94,7 @@ def init_db():
         conn.execute("""
             CREATE TABLE IF NOT EXISTS training_plans (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL DEFAULT 'default',
                 goal TEXT NOT NULL,
                 diet_type TEXT NOT NULL,
                 duration_days INTEGER NOT NULL,
@@ -92,23 +133,23 @@ def init_db():
                 FOREIGN KEY(plan_id) REFERENCES training_plans(id) ON DELETE CASCADE
             )
         """)
+        # Backward-compatible migration for existing local fitness.db files
+        _ensure_column(conn, "workouts", "user_id", "TEXT NOT NULL DEFAULT 'default'")
+        _ensure_column(conn, "training_plans", "user_id", "TEXT NOT NULL DEFAULT 'default'")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_workouts_user ON workouts(user_id, id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_plans_user ON training_plans(user_id, id)")
 
 
-def create_workout(workout_date: str, notes: str = "") -> int:
-    """Create a new workout with a given date and notes.
-
-    Args:
-        workout_date (str): The date of the workout.
-        notes (str): The notes to add to the workout.
-
-    Returns:
-        int: The new workout id.
-    """
+def create_workout(
+    workout_date: str, notes: str = "", user_id: Optional[str] = None
+) -> int:
+    """Create a new workout scoped to the active user."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with get_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO workouts (workout_date, notes, created_at) VALUES (?, ?, ?)",
-            (workout_date, notes or None, created_at),
+            "INSERT INTO workouts (user_id, workout_date, notes, created_at) VALUES (?, ?, ?, ?)",
+            (uid, workout_date, notes or None, created_at),
         )
         return int(cur.lastrowid)
 
@@ -147,47 +188,41 @@ def add_sets(
             )
 
 
-def get_exercise_series(exercise_name: str, limit: int = 200) -> list:
-    """Get an exercise series for a given exercise.
-
-    Args:
-        exercise_name (str): The name of the exercise.
-        limit (int): The number of exercise series to get at most.
-
-    Returns:
-        list: The exercise series.
-    """
+def get_exercise_series(
+    exercise_name: str, limit: int = 200, user_id: Optional[str] = None
+) -> list:
+    """Get an exercise series for a given exercise scoped to the active user."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
     with get_conn() as conn:
         rows = conn.execute(
             """
             SELECT w.workout_date, s.reps, s.weight, s.duration_minutes, s.distance_km
             FROM sets s
             JOIN workouts w ON w.id = s.workout_id
-            WHERE lower(s.exercise_name) = lower(?)
+            WHERE w.user_id = ? AND lower(s.exercise_name) = lower(?)
             ORDER BY w.workout_date ASC, s.set_number ASC
             LIMIT ?
             """,
-            (exercise_name, limit),
+            (uid, exercise_name, limit),
         ).fetchall()
     return rows
 
 
-def get_last_workout_with_sets() -> Tuple[
-    Optional[Dict[str, Any]], List[Dict[str, Any]]
-]:
-    """Get the last workout with the sets in it.
-
-    Returns:
-        Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]: The last workout with the sets in it.
-    """
+def get_last_workout_with_sets(
+    user_id: Optional[str] = None,
+) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Get the last workout with its sets scoped to the active user."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
     with get_conn() as conn:
         workout_row = conn.execute(
             """
             SELECT id, workout_date, notes, created_at
             FROM workouts
+            WHERE user_id = ?
             ORDER BY id DESC, created_at DESC
             LIMIT 1
-            """
+            """,
+            (uid,),
         ).fetchone()
 
         if not workout_row:
@@ -225,20 +260,21 @@ def get_last_workout_with_sets() -> Tuple[
     return workout, sets
 
 
-def delete_last_workout_with_sets() -> Optional[Dict[str, Any]]:
-    """Delete the last workout with the sets in it.
-
-    Returns:
-        Optional[Dict[str, Any]]: Info about the last workout with the sets in it.
-    """
+def delete_last_workout_with_sets(
+    user_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Delete the active user's most recent workout and its sets."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
     with get_conn() as conn:
         workout_row = conn.execute(
             """
             SELECT id, workout_date, notes, created_at
             FROM workouts
+            WHERE user_id = ?
             ORDER BY id DESC, created_at DESC
             LIMIT 1
-            """
+            """,
+            (uid,),
         ).fetchone()
 
         if not workout_row:
@@ -262,20 +298,24 @@ def delete_last_workout_with_sets() -> Optional[Dict[str, Any]]:
     }
 
 
-def save_training_plan(plan_record: Dict[str, Any]) -> int:
-    """Persist a generated personal training & diet plan and return its ID."""
+def save_training_plan(
+    plan_record: Dict[str, Any], user_id: Optional[str] = None
+) -> int:
+    """Persist a generated personal training & diet plan for the active user."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with get_conn() as conn:
         cur = conn.execute(
             """
             INSERT INTO training_plans (
-                goal, diet_type, duration_days, weight_kg, height_cm, age,
+                user_id, goal, diet_type, duration_days, weight_kg, height_cm, age,
                 level, focus_area, report_time, start_date,
                 target_calories, target_protein_g, target_carbs_g,
                 target_fats_g, target_water_l, plan_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                uid,
                 plan_record["goal"],
                 plan_record["diet_type"],
                 int(plan_record["duration_days"]),
@@ -298,8 +338,11 @@ def save_training_plan(plan_record: Dict[str, Any]) -> int:
         return int(cur.lastrowid)
 
 
-def get_active_training_plan() -> Optional[Dict[str, Any]]:
-    """Return the most recently created personal training plan, if any."""
+def get_active_training_plan(
+    user_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return the active user's most recently created personal training plan."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
     with get_conn() as conn:
         row = conn.execute(
             """
@@ -308,9 +351,11 @@ def get_active_training_plan() -> Optional[Dict[str, Any]]:
                    target_calories, target_protein_g, target_carbs_g,
                    target_fats_g, target_water_l, plan_json, created_at
             FROM training_plans
+            WHERE user_id = ?
             ORDER BY id DESC
             LIMIT 1
-            """
+            """,
+            (uid,),
         ).fetchone()
     if not row:
         return None

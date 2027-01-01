@@ -85,7 +85,7 @@ EXERCISE_THUMBNAILS: Dict[str, str] = {
     "Kettlebell Swing": "kettlebell-swing-frame-2.jpg",
     "Hip Flexor Stretch": "hip-flexor-stretch-frame-2.jpg",
     **{
-        name: f"{meta['slug']}.jpg"
+        name: f"{meta['slug']}-frame-2.jpg"
         for name, meta in EXTRA_EXERCISE_METADATA.items()
     },
 }
@@ -612,83 +612,22 @@ def _read_asset_b64(filename: str) -> Optional[str]:
 
 
 def render_exercise_motion_svg(exercise_name: str, playing: bool = True) -> Optional[str]:
-    """Build a self-contained SVG that smoothly animates the photorealistic studio athlete."""
+    """Build a self-contained SVG with smooth slow-motion real-human Start ↔ Peak movement."""
     meta = EXERCISE_METADATA.get(exercise_name, EXERCISE_METADATA["Barbell Squat"])
-    mode = str(meta["mode"])
-    if mode not in ("photo_pair", "studio_motion"):
+    if str(meta["mode"]) != "photo_pair":
         return None
 
     slug = str(meta["slug"])
     w = int(meta["width"])
     h = int(meta["height"])
-    dur = float(meta["cycle_sec"])
+    # Slow, realistic controlled human rep tempo (5.4s–6.2s per full rep cycle)
+    dur = max(5.2, float(meta.get("cycle_sec", 5.6)))
+    if dur < 5.4:
+        dur = 5.6
     phase_start, phase_peak = meta["phase_labels"]  # type: ignore[misc]
     bar_h = 34
     total_h = h + bar_h
     bar_track_w = w - 36
-
-    if mode == "studio_motion":
-        img_b64 = _read_asset_b64(f"{slug}.jpg")
-        if not img_b64:
-            return None
-        axis = str(meta.get("motion_axis", "vertical"))
-        if axis == "horizontal":
-            tx_vals = "0 0; -8 0; 8 0; 0 0"
-            arrow_svg = (
-                f'<path d="M {w - 72} 28 L {w - 28} 28 M {w - 36} 21 L {w - 28} 28 L {w - 36} 35 '
-                f'M {w - 64} 21 L {w - 72} 28 L {w - 64} 35" stroke="#f97316" stroke-width="3" '
-                f'fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-            )
-        elif axis == "diagonal":
-            tx_vals = "0 0; 6 -7; 0 0; -5 5; 0 0"
-            arrow_svg = (
-                f'<path d="M {w - 66} 44 L {w - 32} 20 M {w - 43} 20 L {w - 32} 20 L {w - 34} 31" '
-                f'stroke="#f97316" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-            )
-        else:
-            tx_vals = "0 0; 0 -9; 0 0; 0 5; 0 0"
-            arrow_svg = (
-                f'<path d="M {w - 46} 18 L {w - 46} 50 M {w - 53} 25 L {w - 46} 18 L {w - 39} 25 '
-                f'M {w - 53} 43 L {w - 46} 50 L {w - 39} 43" stroke="#f97316" stroke-width="3" '
-                f'fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-            )
-
-        if not playing:
-            return (
-                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {total_h}" width="{w}" height="{total_h}" '
-                f'role="img" aria-label="Paused studio form reference for {escape(exercise_name)}">'
-                f'<rect width="{w}" height="{total_h}" rx="12" fill="#e6e2dc"/>'
-                f'<image href="data:image/jpeg;base64,{img_b64}" x="0" y="0" width="{w}" height="{h}" preserveAspectRatio="xMidYMid slice"/>'
-                f'<rect x="0" y="{h}" width="{w}" height="{bar_h}" fill="#18181b"/>'
-                f'<text x="18" y="{h + 22}" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="600" fill="#e4e4e7">'
-                f'❚❚ Paused · {escape(str(phase_peak))}</text>'
-                f'<rect x="{w - 130}" y="{h + 13}" width="112" height="8" rx="4" fill="#3f3f46"/>'
-                f'<rect x="{w - 130}" y="{h + 13}" width="112" height="8" rx="4" fill="#a3e635"/>'
-                f"</svg>"
-            )
-
-        return (
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {total_h}" width="{w}" height="{total_h}" '
-            f'role="img" aria-label="Animated studio movement guide for {escape(exercise_name)}">'
-            f'<defs><clipPath id="stageClip"><rect x="0" y="0" width="{w}" height="{h}" rx="10"/></clipPath></defs>'
-            f'<rect width="{w}" height="{total_h}" rx="12" fill="#e6e2dc"/>'
-            f'<g clip-path="url(#stageClip)">'
-            f'  <g>'
-            f'    <image href="data:image/jpeg;base64,{img_b64}" x="-12" y="-12" width="{w + 24}" height="{h + 24}" preserveAspectRatio="xMidYMid slice"/>'
-            f'    <animateTransform attributeName="transform" type="translate" values="{tx_vals}" dur="{dur:.2f}s" repeatCount="indefinite"/>'
-            f'  </g>'
-            f'  <rect x="{w - 86}" y="10" width="76" height="48" rx="10" fill="#18181bcc"/>'
-            f'  <g>{arrow_svg}<animate attributeName="opacity" values="0.45;1;0.45" dur="{dur:.2f}s" repeatCount="indefinite"/></g>'
-            f'</g>'
-            f'<rect x="0" y="{h}" width="{w}" height="{bar_h}" fill="#18181b"/>'
-            f'<text x="18" y="{h + 21}" font-family="system-ui,-apple-system,sans-serif" font-size="13.5" font-weight="600" fill="#a3e635">'
-            f'▶ {escape(str(phase_start))} ↔ {escape(str(phase_peak))}</text>'
-            f'<rect x="18" y="{h + 27}" width="{bar_track_w}" height="4" rx="2" fill="#3f3f46"/>'
-            f'<rect x="18" y="{h + 27}" width="10" height="4" rx="2" fill="#f97316">'
-            f'  <animate attributeName="width" values="10;10;{bar_track_w};{bar_track_w};10" keyTimes="0;0.18;0.48;0.70;1" dur="{dur:.2f}s" repeatCount="indefinite"/>'
-            f"</rect>"
-            f"</svg>"
-        )
 
     f1_b64 = _read_asset_b64(f"{slug}-frame-1.jpg")
     f2_b64 = _read_asset_b64(f"{slug}-frame-2.jpg")
@@ -710,21 +649,26 @@ def render_exercise_motion_svg(exercise_name: str, playing: bool = True) -> Opti
             f"</svg>"
         )
 
-    # Smooth eased cross-transition with brief hold at Start (0..22%) and Peak (46..72%)
+    # Smooth spline-eased slow human repetition:
+    # 0%..16% hold Start -> 16%..48% slow smooth move to Peak -> 48%..66% brief Peak squeeze -> 66%..100% slow controlled return
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {total_h}" width="{w}" height="{total_h}" '
-        f'role="img" aria-label="Animated photorealistic studio movement for {escape(exercise_name)}">'
+        f'role="img" aria-label="Slow-motion human studio movement for {escape(exercise_name)}">'
         f'<rect width="{w}" height="{total_h}" rx="12" fill="#e6e2dc"/>'
         f'<image href="data:image/jpeg;base64,{f1_b64}" x="0" y="0" width="{w}" height="{h}" preserveAspectRatio="xMidYMid slice"/>'
         f'<image href="data:image/jpeg;base64,{f2_b64}" x="0" y="0" width="{w}" height="{h}" preserveAspectRatio="xMidYMid slice" opacity="0">'
-        f'  <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.18;0.48;0.70;1" dur="{dur:.2f}s" repeatCount="indefinite"/>'
+        f'  <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.16;0.48;0.66;1" '
+        f'calcMode="spline" keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1" '
+        f'dur="{dur:.2f}s" repeatCount="indefinite"/>'
         f"</image>"
         f'<rect x="0" y="{h}" width="{w}" height="{bar_h}" fill="#18181b"/>'
         f'<text x="18" y="{h + 21}" font-family="system-ui,-apple-system,sans-serif" font-size="13.5" font-weight="600" fill="#a3e635">'
-        f'▶ {escape(str(phase_start))} ↔ {escape(str(phase_peak))}</text>'
+        f'▶ Slow Motion · {escape(str(phase_start))} ↔ {escape(str(phase_peak))}</text>'
         f'<rect x="18" y="{h + 27}" width="{bar_track_w}" height="4" rx="2" fill="#3f3f46"/>'
         f'<rect x="18" y="{h + 27}" width="10" height="4" rx="2" fill="#f97316">'
-        f'  <animate attributeName="width" values="10;10;{bar_track_w};{bar_track_w};10" keyTimes="0;0.18;0.48;0.70;1" dur="{dur:.2f}s" repeatCount="indefinite"/>'
+        f'  <animate attributeName="width" values="10;10;{bar_track_w};{bar_track_w};10" keyTimes="0;0.16;0.48;0.66;1" '
+        f'calcMode="spline" keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1" '
+        f'dur="{dur:.2f}s" repeatCount="indefinite"/>'
         f"</rect>"
         f"</svg>"
     )

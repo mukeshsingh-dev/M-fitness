@@ -7,6 +7,7 @@ evidence-based gym/nutrition guidance) when no Gemini API key is configured.
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 from typing import Any, List, Optional, Tuple
 
@@ -432,13 +433,43 @@ def _protein_guidance(message: str) -> str:
     )
 
 
-def local_fitness_chat(message: str, history_texts: List[Tuple[str, str]]) -> Any:
+def local_fitness_chat(
+    message: str,
+    history_texts: List[Tuple[str, str]],
+    attached_files: Optional[List[str]] = None,
+) -> Any:
     """Handle chat locally using SQLite tools, export tools, and curated coaching."""
     text = (message or "").strip()
+    files = list(attached_files or [])
     low = text.lower()
 
+    if files:
+        names = [Path(p).name for p in files]
+        text_previews: List[str] = []
+        for p in files:
+            fp = Path(p)
+            if fp.is_file() and fp.suffix.lower() in {".txt", ".md", ".csv", ".json", ".log"}:
+                try:
+                    snippet = fp.read_text(encoding="utf-8", errors="replace").strip()[:500]
+                    if snippet:
+                        text_previews.append(f"**{fp.name}:**\n```\n{snippet}\n```")
+                except OSError:
+                    pass
+        if not text:
+            summary = f"Received **{len(files)}** attachment(s): {', '.join(f'`{n}`' for n in names)}."
+            if text_previews:
+                summary += "\n\n**Extracted preview:**\n" + "\n\n".join(text_previews)
+            summary += (
+                "\n\nConnect your Gemini API key in **API & Model Settings** above for full visual analysis of "
+                "meal photos, form checks, and PDFs—or tell me what you'd like to log or plan from this file!"
+            )
+            return summary + LOCAL_MODE_NOTE
+        # If text was also provided with a text attachment, let normal routing handle it and note the attachment
+        if text_previews:
+            text = text + "\n" + "\n".join(text_previews)
+
     if not text:
-        return "Ask me anything about workouts, exercise form, nutrition, or workout logging!" + LOCAL_MODE_NOTE
+        return "Ask me anything about workouts, exercise form, nutrition, or attach a meal photo/workout file!" + LOCAL_MODE_NOTE
 
     # 1. File export request
     exported = _try_export_file(text, history_texts)

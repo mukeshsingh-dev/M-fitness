@@ -1,31 +1,36 @@
 # syntax=docker/dockerfile:1
 FROM python:3.11-slim-bookworm
 
-ENV PYTHONUNBUFFERED=1
-ENV GRADIO_SERVER_NAME="0.0.0.0"
-
-WORKDIR /app
+ENV PYTHONUNBUFFERED=1 \
+    GRADIO_SERVER_NAME="0.0.0.0" \
+    GRADIO_SERVER_PORT="7860" \
+    GRADIO_TEMP_DIR="/tmp/gradio" \
+    FITNESS_DB_PATH="/home/user/data/fitness.db" \
+    HOME="/home/user" \
+    PATH="/home/user/.local/bin:$PATH"
 
 # System dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
-RUN python -m pip install --upgrade pip
+# Non-root UID 1000 user (required for Hugging Face Spaces Docker)
+RUN useradd -m -u 1000 user \
+  && mkdir -p /app /home/user/data /tmp/gradio \
+  && chown -R user:user /app /home/user /tmp/gradio
 
-# Install uv
-RUN pip install --no-cache-dir uv
+RUN python -m pip install --no-cache-dir --upgrade pip uv
 
-# Copy only dependency metadata
-COPY pyproject.toml uv.lock* ./
+WORKDIR /app
+USER user
 
-# Create venv and install dependencies
-RUN uv sync
+# Install Python dependencies
+COPY --chown=user:user pyproject.toml uv.lock* ./
+RUN uv sync --frozen || uv sync
 
-# Copy the rest of the app
-COPY . .
+# Copy application source and exercise visuals
+COPY --chown=user:user . .
 
 EXPOSE 7860
 
-# Run using the uv-managed virtualenv
 CMD ["uv", "run", "python", "src/app.py"]

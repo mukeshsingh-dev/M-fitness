@@ -1,3 +1,13 @@
+---
+title: M-fitness — AI Gym & Nutrition Assistant
+emoji: 💪
+colorFrom: orange
+colorTo: green
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # M-fitness - Gym and Nutrition Assistant
 
 <img src="assets/arlo.png" alt="M-fitness icon" width="120" />
@@ -125,6 +135,15 @@ docker compose up -d --build
 ```
 
 Then open `http://localhost:7860`.
+
+### Free Public Deployment (Hugging Face Spaces)
+
+1. Go to [Hugging Face Spaces](https://huggingface.co/spaces) and click **New Space**.
+2. Set **Space name** (e.g., `m-fitness`), choose **Docker** SDK, select **CPU basic · 2 vCPU · 16 GB (Free)**, and set visibility to **Public**.
+3. Under **Settings → Variables and secrets**, add:
+   - Secret: `GEMINI_API_KEY` = your Google AI Studio Gemini key
+   - Variable (optional): `MODEL` = `gemini-helium`
+4. Push this repository to your Space (or link via GitHub Actions). Your app will build automatically and go live at `https://huggingface.co/spaces/<your-username>/m-fitness` with per-browser private tracking for every user!
 
 ---
 

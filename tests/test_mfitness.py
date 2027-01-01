@@ -97,12 +97,19 @@ class TestExerciseVisuals(unittest.TestCase):
                 self.assertIsNotNone(motion_pause)
                 root_play = ET.fromstring(motion_play)
                 root_pause = ET.fromstring(motion_pause)
-                anims_play = list(root_play.iter("{http://www.w3.org/2000/svg}animate")) + list(
-                    root_play.iter("{http://www.w3.org/2000/svg}animateTransform")
+                # Ensure real 2-frame human motion (NO whole-image animateTransform bobbing!)
+                self.assertEqual(
+                    len(list(root_play.iter("{http://www.w3.org/2000/svg}animateTransform"))),
+                    0,
+                    f"{name} should use real 2-frame human movement, not image bobbing",
                 )
-                anims_pause = list(root_pause.iter("{http://www.w3.org/2000/svg}animate")) + list(
-                    root_pause.iter("{http://www.w3.org/2000/svg}animateTransform")
+                self.assertEqual(
+                    len(list(root_play.iter("{http://www.w3.org/2000/svg}image"))),
+                    2,
+                    f"{name} should animate between two real human Start+Peak studio frames",
                 )
+                anims_play = list(root_play.iter("{http://www.w3.org/2000/svg}animate"))
+                anims_pause = list(root_pause.iter("{http://www.w3.org/2000/svg}animate"))
                 self.assertGreater(len(anims_play), 0, f"{name} must animate when playing")
                 self.assertEqual(len(anims_pause), 0, f"{name} must freeze when paused")
 
@@ -175,6 +182,42 @@ class TestChatbotAndApiSettings(unittest.TestCase):
         # Delete last workout
         deleted = app.chat("Delete last workout", [])
         self.assertIn("Deleted workout", deleted)
+
+    def test_multimodal_attachments_image_pdf_and_text(self):
+        # Create sample image, PDF, and text workout log in temp dir
+        img_path = Path(_TEST_TMPDIR.name) / "meal.png"
+        img_path.write_bytes(b"\x89PNG\r\n\x1a\nfakeimg")
+        pdf_path = Path(_TEST_TMPDIR.name) / "plan.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4 sample")
+        txt_path = Path(_TEST_TMPDIR.name) / "log.txt"
+        txt_path.write_text("Bench Press: 3x8 at 70kg\nSquat: 4x6 at 100kg", encoding="utf-8")
+
+        text, files = app.extract_message_and_files(
+            {"text": "Review my meal and plan", "files": [str(img_path), str(pdf_path), str(txt_path)]}
+        )
+        self.assertEqual(text, "Review my meal and plan")
+        self.assertEqual(len(files), 3)
+
+        hm = app.build_multimodal_human_message(text, files)
+        self.assertIsInstance(hm.content, list)
+        types = [b.get("type") for b in hm.content]
+        self.assertIn("text", types)
+        self.assertIn("image", types)
+        self.assertIn("file", types)
+        combined_text = " ".join(b.get("text", "") for b in hm.content if b.get("type") == "text")
+        self.assertIn("Bench Press: 3x8 at 70kg", combined_text)
+
+        # Verify langchain_google_genai converts all blocks into Gemini Parts cleanly
+        import langchain_google_genai.chat_models as cm
+        parts = cm._convert_to_parts(hm.content)
+        mimes = [getattr(p.inline_data, "mime_type", None) for p in parts if p.inline_data]
+        self.assertIn("image/png", mimes)
+        self.assertIn("application/pdf", mimes)
+
+        # Verify Local Mode handles attachment-only submission gracefully
+        local_reply = app.chat({"text": "", "files": [str(img_path), str(txt_path)]}, [])
+        self.assertIn("meal.png", local_reply)
+        self.assertIn("Bench Press: 3x8 at 70kg", local_reply)
 
     def test_friendly_gemini_error_formatting(self):
         msg = app._format_gemini_error(RuntimeError("401 API_KEY_INVALID"), "gemini-helium")
@@ -265,8 +308,76 @@ class TestPersonalGuideTraining(unittest.TestCase):
 
         md_export = plan_to_markdown_export(refreshed_plan, checkins, 1)
         self.assertIn("45-Day Personal Guide Plan", md_export)
-        pdf_path = app.on_export_personal_plan_pdf(1)
+        pdf_path = app.on_export_personal_plan_pdf("default", 1)
         self.assertTrue(os.path.isfile(pdf_path))
+
+    def test_multi_user_isolation_and_public_api_lock(self):
+        from db_operations import (
+            create_workout,
+            add_sets,
+            get_active_training_plan,
+            get_last_workout_with_sets,
+            set_current_user_id,
+        )
+
+        # User A creates a workout and a 15-day Lean Veg plan
+        set_current_user_id("usr_alice")
+        w_a = create_workout("2026-12-31", "Alice workout")
+        add_sets(w_a, "Barbell Squat", [{"set_number": 1, "reps": 5, "weight": 100.0}])
+        generate_personal_plan(
+            goal="Lean / Fat Loss (Cut & Tone)",
+            diet_type="Vegetarian (Veg)",
+            duration_days=15,
+            weight_kg=65.0,
+            height_cm=168.0,
+            age=24,
+            level="Beginner",
+            focus_area="Legs & Glutes",
+            report_time="21:00 (9:00 PM)",
+        )
+
+        # User B should NOT see Alice's workout or plan
+        set_current_user_id("usr_bob")
+        bob_w, _ = get_last_workout_with_sets()
+        self.assertIsNone(bob_w)
+        self.assertIsNone(get_active_training_plan())
+
+        # User B creates his own 30-day Bulky Non-Veg plan
+        generate_personal_plan(
+            goal="Bulky / Muscle Gain (Hypertrophy Bulk)",
+            diet_type="Non-Vegetarian (Non-Veg)",
+            duration_days=30,
+            weight_kg=85.0,
+            height_cm=182.0,
+            age=28,
+            level="Intermediate",
+            focus_area="Upper Body & Chest",
+            report_time="22:00 (10:00 PM)",
+        )
+        self.assertEqual(get_active_training_plan()["duration_days"], 30)
+
+        # Switch back to Alice -> still sees only her 15-day Veg plan & workout
+        set_current_user_id("usr_alice")
+        self.assertEqual(get_active_training_plan()["duration_days"], 15)
+        alice_w, _ = get_last_workout_with_sets()
+        self.assertEqual(alice_w["notes"], "Alice workout")
+        set_current_user_id("default")
+
+        # Verify public mode locks server API key against visitor mutation
+        old_public = app.IS_PUBLIC_DEPLOY
+        try:
+            app.IS_PUBLIC_DEPLOY = False
+            app.apply_api_settings("AIzaServerSecretKey9999", "gemini-helium", save_to_env=False)
+            app.IS_PUBLIC_DEPLOY = True
+            banner, _ = app.clear_api_key()
+            self.assertIn("locked", banner.lower())
+            self.assertEqual(app.get_active_api_key(), "AIzaServerSecretKey9999")
+            # Status banner in public mode must never reveal even masked server key
+            self.assertNotIn("AIza", app.status_banner_markdown())
+            self.assertNotIn("9999", app.status_banner_markdown())
+        finally:
+            app.IS_PUBLIC_DEPLOY = old_public
+            app.clear_api_key()
 
 
 if __name__ == "__main__":

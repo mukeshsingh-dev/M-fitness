@@ -1,6 +1,9 @@
+import base64
+import mimetypes
 import os
 import re
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any, List, Tuple
 
@@ -10,16 +13,17 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from db_operations import get_active_training_plan, get_plan_checkins
+from db_operations import (
+    get_active_training_plan,
+    get_plan_checkins,
+    set_current_user_id,
+)
 from exercise_visuals import (
     EXERCISES,
     EXERCISE_GROUP_ORDER,
     EXERCISE_METADATA,
-    EXERCISE_POSTURE_CARDS,
     exercise_demo_html,
     get_exercises_for_group,
-    get_gallery_cards_for_group,
-    get_gallery_items_for_group,
     render_group_summary_html,
 )
 from local_assistant import local_fitness_chat
@@ -56,6 +60,30 @@ ASSETS_DIR = PROJECT_ROOT / "assets"
 MFITNESS_ICON_PATH = str(ASSETS_DIR / "arlo.png")
 
 load_dotenv(ENV_PATH)
+
+IS_PUBLIC_DEPLOY = bool(
+    os.environ.get("SPACE_ID")
+    or os.environ.get("RENDER")
+    or os.environ.get("PUBLIC_MODE", "").strip().lower() in {"1", "true", "yes"}
+)
+
+# Maps live Gradio session_hash -> persistent browser user_id (bounded to avoid unbounded growth)
+_SESSION_TO_USER: dict[str, str] = {}
+_MAX_SESSION_MAP = 5000
+
+
+def _bind_session_user(stored_uid: str | None, request: gr.Request | None) -> str:
+    """Resolve and bind the active visitor's private user_id to the current request context."""
+    uid = (stored_uid or "").strip()
+    if not uid and request is not None and getattr(request, "session_hash", None):
+        uid = _SESSION_TO_USER.get(request.session_hash, "")
+    if not uid:
+        uid = f"usr_{uuid.uuid4().hex[:16]}"
+    if request is not None and getattr(request, "session_hash", None):
+        if len(_SESSION_TO_USER) >= _MAX_SESSION_MAP:
+            _SESSION_TO_USER.clear()
+        _SESSION_TO_USER[request.session_hash] = uid
+    return set_current_user_id(uid)
 
 DEFAULT_MODEL = "gemini-helium"
 AVAILABLE_MODELS = [
@@ -110,6 +138,16 @@ def _mask_key(key: str) -> str:
 def status_banner_markdown() -> str:
     key = get_active_api_key()
     model = get_active_model()
+    if IS_PUBLIC_DEPLOY:
+        if key:
+            return (
+                f"**Status:** 🟢 **Gemini AI Active** · Model: `{model}` · "
+                "🔒 Private per-browser workout & plan tracking enabled."
+            )
+        return (
+            "**Status:** 🟡 **Built-in Local Mode** — Workouts, exercise library, plans & nightly tracking work right now. "
+            "*(Space owner: add `GEMINI_API_KEY` in Space Settings → Secrets to enable Gemini AI for all visitors.)*"
+        )
     if key:
         source_label = "`.env` / environment" if RUNTIME_CONFIG.get("key_source") == "env" else "session settings"
         return (
@@ -145,7 +183,10 @@ def _upsert_env_file(env_path: Path, updates: dict[str, str]) -> None:
 
 
 def apply_api_settings(api_key_input: str, model_choice: str, save_to_env: bool = False) -> Tuple[str, str]:
-    """Apply Gemini API key and model selection for the running session (and optionally .env)."""
+    """Apply Gemini API key and model selection (locked against mutation in public deployments)."""
+    if IS_PUBLIC_DEPLOY:
+        return status_banner_markdown() + " *(Server API settings are managed via Space Secrets.)*", ""
+
     cleaned_model = normalize_model_name(model_choice)
     RUNTIME_CONFIG["model"] = cleaned_model
     os.environ["MODEL"] = cleaned_model
@@ -172,6 +213,9 @@ def apply_api_settings(api_key_input: str, model_choice: str, save_to_env: bool 
 
 def clear_api_key() -> Tuple[str, str]:
     """Clear active runtime API key and switch back to Built-in Local Mode."""
+    if IS_PUBLIC_DEPLOY:
+        return status_banner_markdown() + " *(Server API settings are locked in public mode.)*", ""
+
     RUNTIME_CONFIG["api_key"] = ""
     RUNTIME_CONFIG["key_source"] = "none"
     os.environ.pop("GEMINI_API_KEY", None)
@@ -202,10 +246,116 @@ def content_to_text(content: Any) -> str:
                     parts.append(part["text"])
                 elif "text" in part and isinstance(part["text"], str):
                     parts.append(part["text"])
+                elif part.get("type") == "file" and isinstance(part.get("file"), dict):
+                    fname = Path(str(part["file"].get("path", "attachment"))).name
+                    parts.append(f" [Attached file: {fname}] ")
             else:
                 parts.append(str(part))
         return "".join(parts)
     return str(content)
+
+
+_TEXT_EXTENSIONS = {
+    ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml",
+    ".log", ".xml", ".html", ".htm", ".py", ".ini", ".cfg",
+}
+_GEMINI_INLINE_FILE_PREFIXES = ("audio/", "video/", "application/pdf")
+_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024  # 20 MB per file
+
+
+def extract_message_and_files(message: Any) -> Tuple[str, List[str]]:
+    """Extract (text, file_paths) from Gradio MultimodalTextbox dict or plain string."""
+    if isinstance(message, dict):
+        text = content_to_text(message.get("text", "")).strip()
+        raw_files = message.get("files") or []
+        paths: List[str] = []
+        for item in raw_files:
+            if isinstance(item, str) and item.strip():
+                paths.append(item.strip())
+            elif isinstance(item, dict):
+                p = item.get("path") or item.get("name") or item.get("url")
+                if isinstance(p, str) and p.strip():
+                    paths.append(p.strip())
+        return text, paths
+    return content_to_text(message).strip(), []
+
+
+def build_multimodal_human_message(text: str, file_paths: List[str]) -> HumanMessage:
+    """Build a LangChain HumanMessage supporting text, images, PDFs, media, and text files."""
+    if not file_paths:
+        return HumanMessage(content=text)
+
+    prompt_text = text or (
+        "Analyze the attached file(s) from a gym training, exercise form, or nutrition perspective "
+        "and provide clear, actionable fitness advice."
+    )
+    blocks: List[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
+
+    for raw_path in file_paths:
+        path = Path(raw_path)
+        if not path.is_file():
+            blocks.append({"type": "text", "text": f"\n[Attachment not found on disk: {path.name}]"})
+            continue
+
+        size = path.stat().st_size
+        if size > _MAX_ATTACHMENT_BYTES:
+            blocks.append(
+                {
+                    "type": "text",
+                    "text": f"\n[Attached file '{path.name}' is too large ({size / (1024 * 1024):.1f} MB > 20 MB limit).]",
+                }
+            )
+            continue
+
+        suffix = path.suffix.lower()
+        mime_type, _ = mimetypes.guess_type(str(path))
+        mime_type = mime_type or "application/octet-stream"
+
+        # 1. Images (PNG, JPG, WebP, GIF, HEIC, etc.) -> native Gemini image block
+        if mime_type.startswith("image/") or suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"}:
+            if not mime_type.startswith("image/"):
+                mime_type = "image/jpeg" if suffix in {".jpg", ".jpeg"} else f"image/{suffix.lstrip('.')}"
+            b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+            blocks.append({"type": "image", "base64": b64, "mime_type": mime_type})
+            continue
+
+        # 2. Text / CSV / Markdown / JSON files -> read UTF-8 directly into text block
+        if suffix in _TEXT_EXTENSIONS or mime_type.startswith("text/"):
+            try:
+                content_str = path.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                blocks.append({"type": "text", "text": f"\n[Could not read '{path.name}': {exc}]"})
+                continue
+            if len(content_str) > 24000:
+                content_str = content_str[:24000] + "\n... [truncated]"
+            blocks.append(
+                {
+                    "type": "text",
+                    "text": f"\n\n--- Attached file: {path.name} ---\n{content_str}\n--- End of {path.name} ---",
+                }
+            )
+            continue
+
+        # 3. PDF, Audio, Video -> native Gemini inline file block
+        if mime_type == "application/pdf" or suffix == ".pdf" or mime_type.startswith(_GEMINI_INLINE_FILE_PREFIXES):
+            if suffix == ".pdf":
+                mime_type = "application/pdf"
+            b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+            blocks.append({"type": "file", "base64": b64, "mime_type": mime_type})
+            continue
+
+        # 4. Other binary attachments (e.g. DOCX/XLSX/ZIP): try UTF-8 preview or pass metadata cleanly
+        blocks.append(
+            {
+                "type": "text",
+                "text": (
+                    f"\n[Attached file: {path.name} ({mime_type}, {size / 1024:.1f} KB). "
+                    "For best analysis of documents, attach as image, PDF, TXT, CSV, or Markdown.]"
+                ),
+            }
+        )
+
+    return HumanMessage(content=blocks)
 
 
 def normalize_history_pairs(history: List[Any]) -> List[Tuple[str, str]]:
@@ -274,13 +424,15 @@ def _format_gemini_error(exc: Exception, model: str) -> str:
     return f"Gemini request error (`{type(exc).__name__}`): {msg}"
 
 
-def chat(message: str, history: List[Any]) -> Any:
-    """Entrypoint function for M-fitness chat (Gemini AI when keyed, Built-in Local Mode otherwise)."""
-    clean_message = content_to_text(message).strip()
+def chat(message: Any, history: List[Any], request: gr.Request = None) -> Any:
+    """Entrypoint function for M-fitness chat (supports text, images, PDFs & file attachments)."""
+    if request is not None:
+        _bind_session_user(None, request)
+    clean_message, file_paths = extract_message_and_files(message)
     gemini_api_key = get_active_api_key()
 
     if not gemini_api_key:
-        return local_fitness_chat(clean_message, normalize_history_pairs(history))
+        return local_fitness_chat(clean_message, normalize_history_pairs(history), attached_files=file_paths)
 
     model = get_active_model()
     try:
@@ -305,7 +457,7 @@ def chat(message: str, history: List[Any]) -> Any:
         )
 
         state_messages = build_history_messages(history)
-        state_messages.append(HumanMessage(content=clean_message))
+        state_messages.append(build_multimodal_human_message(clean_message, file_paths))
         result = agent.invoke({"messages": state_messages})
     except Exception as exc:
         return _format_gemini_error(exc, model)
@@ -326,19 +478,16 @@ def chat(message: str, history: List[Any]) -> Any:
     return final_text
 
 
-def filter_exercises(search: str, body_group: str):
-    query = (search or "").strip().lower()
+def filter_exercises(body_group: str):
     rows = []
     for row in EXERCISES:
         if body_group and body_group != "All Groups" and row[1] != body_group:
-            continue
-        if query and query not in row[0].lower() and query not in row[1].lower() and query not in row[2].lower():
             continue
         rows.append(row)
     return rows
 
 
-def on_select_body_group(body_group: str, search: str, playing: bool):
+def on_select_body_group(body_group: str, playing: bool):
     """Switch the Exercise Library tab cleanly to a specific muscle group (Legs, Abs & Core, etc.)."""
     ex_names = get_exercises_for_group(body_group)
     selected = ex_names[0] if ex_names else "Barbell Squat"
@@ -346,19 +495,8 @@ def on_select_body_group(body_group: str, search: str, playing: bool):
         render_group_summary_html(body_group),
         gr.update(choices=ex_names, value=selected),
         exercise_demo_html(selected, playing),
-        get_gallery_cards_for_group(body_group),
-        filter_exercises(search, body_group),
+        filter_exercises(body_group),
     )
-
-
-def select_exercise_from_gallery(body_group: str, evt: gr.SelectData, playing: bool):
-    """Clicking any card in the group-filtered studio gallery loads that exercise's live demo."""
-    idx = evt.index if isinstance(evt.index, int) else evt.index[0]
-    items = get_gallery_items_for_group(body_group)
-    if 0 <= idx < len(items):
-        name = items[idx][0]
-        return name, exercise_demo_html(name, playing)
-    return gr.update(), gr.update()
 
 
 def select_exercise_from_table(table_data: Any, evt: gr.SelectData, playing: bool):
@@ -457,6 +595,7 @@ def _pack_personal_guide_state(plan: dict | None, day_number: int, checkins: dic
 
 
 def on_generate_personal_plan(
+    user_id: str,
     goal: str,
     diet_type: str,
     duration_days: int,
@@ -466,7 +605,9 @@ def on_generate_personal_plan(
     level: str,
     focus_area: str,
     report_time: str,
+    request: gr.Request = None,
 ):
+    uid = _bind_session_user(user_id, request)
     plan = generate_personal_plan(
         goal=goal,
         diet_type=diet_type,
@@ -479,21 +620,23 @@ def on_generate_personal_plan(
         report_time=report_time,
     )
     checkins = get_plan_checkins(int(plan["id"]))
-    return _pack_personal_guide_state(plan, 1, checkins)
+    return (uid, *_pack_personal_guide_state(plan, 1, checkins))
 
 
-def on_select_plan_day(day_number: int):
+def on_select_plan_day(user_id: str, day_number: int, request: gr.Request = None):
+    _bind_session_user(user_id, request)
     plan = get_active_training_plan()
     checkins = get_plan_checkins(int(plan["id"])) if plan else {}
     return _pack_personal_guide_state(plan, int(day_number or 1), checkins)
 
 
-def on_select_history_row(evt: gr.SelectData):
+def on_select_history_row(user_id: str, evt: gr.SelectData, request: gr.Request = None):
     row_idx = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
-    return on_select_plan_day(int(row_idx) + 1)
+    return on_select_plan_day(user_id, int(row_idx) + 1, request=request)
 
 
 def on_save_daily_checkin(
+    user_id: str,
     day_number: int,
     completed_exercises: List[str],
     completed_meals: List[str],
@@ -503,7 +646,9 @@ def on_save_daily_checkin(
     sleep_hours: float,
     cardio_minutes: float,
     notes: str,
+    request: gr.Request = None,
 ):
+    _bind_session_user(user_id, request)
     plan, checkins = save_day_checkin_and_reload(
         day_number=int(day_number or 1),
         completed_exercises=completed_exercises,
@@ -518,13 +663,15 @@ def on_save_daily_checkin(
     return _pack_personal_guide_state(plan, int(day_number or 1), checkins)
 
 
-def on_mark_all_planned_done(day_number: int):
+def on_mark_all_planned_done(user_id: str, day_number: int, request: gr.Request = None):
+    _bind_session_user(user_id, request)
     plan = get_active_training_plan()
     if not plan:
-        return on_select_plan_day(1)
+        return on_select_plan_day(user_id, 1, request=request)
     day_num = max(1, min(int(plan["duration_days"]), int(day_number or 1)))
     day_obj = plan["days"][day_num - 1]
     return on_save_daily_checkin(
+        user_id=user_id,
         day_number=day_num,
         completed_exercises=list(day_obj["exercises"]),
         completed_meals=[m["slot"] for m in day_obj["meals"]],
@@ -534,10 +681,12 @@ def on_mark_all_planned_done(day_number: int):
         sleep_hours=float(day_obj.get("target_sleep_hrs", 7.5)),
         cardio_minutes=float(day_obj.get("target_cardio_min", 15)),
         notes="Completed all planned workout exercises and meals!",
+        request=request,
     )
 
 
-def on_ai_nightly_review(day_number: int) -> str:
+def on_ai_nightly_review(user_id: str, day_number: int, request: gr.Request = None) -> str:
+    _bind_session_user(user_id, request)
     plan = get_active_training_plan()
     if not plan:
         return "Generate a Personal Guide plan first to request a nightly coaching review."
@@ -579,7 +728,8 @@ def on_ai_nightly_review(day_number: int) -> str:
         return _format_gemini_error(exc, model)
 
 
-def on_export_personal_plan_pdf(day_number: int):
+def on_export_personal_plan_pdf(user_id: str, day_number: int, request: gr.Request = None):
+    _bind_session_user(user_id, request)
     plan = get_active_training_plan()
     if not plan:
         return None
@@ -588,51 +738,71 @@ def on_export_personal_plan_pdf(day_number: int):
     return save_to_pdf_file.invoke({"content": md_text})
 
 
+def init_user_session(stored_uid: str, request: gr.Request = None):
+    """Initialize each visitor's private browser session and load only their personal plan."""
+    uid = _bind_session_user(stored_uid, request)
+    plan = get_active_training_plan()
+    checkins = get_plan_checkins(int(plan["id"])) if plan else {}
+    day_num = _default_day_for_plan(plan)
+    return (uid, *_pack_personal_guide_state(plan, day_num, checkins))
+
+
 with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
+    # Private per-browser visitor ID so public users never see each other's plans or workouts
+    user_id_state = gr.BrowserState(default_value="", storage_key="mfitness_user_profile_v1")
+
     with gr.Tab("M-fitness Assistant"):
         status_md = gr.Markdown(value=status_banner_markdown())
-        with gr.Accordion("API & Model Settings (Optional Gemini API Key)", open=False):
-            gr.Markdown(
-                "M-fitness works out of the box in **Built-in Local Mode**. "
-                "To unlock full Gemini AI coaching, paste a free API key from "
-                "[Google AI Studio](https://aistudio.google.com/apikey) below."
-            )
-            with gr.Row():
-                api_key_box = gr.Textbox(
-                    label="Gemini API Key",
-                    placeholder="Paste AIza... key here",
-                    type="password",
-                    scale=3,
+        if not IS_PUBLIC_DEPLOY:
+            with gr.Accordion("API & Model Settings (Optional Gemini API Key)", open=False):
+                gr.Markdown(
+                    "M-fitness works out of the box in **Built-in Local Mode**. "
+                    "To unlock full Gemini AI coaching, paste a free API key from "
+                    "[Google AI Studio](https://aistudio.google.com/apikey) below."
                 )
-                model_dropdown = gr.Dropdown(
-                    choices=AVAILABLE_MODELS,
-                    value=get_active_model() if get_active_model() in AVAILABLE_MODELS else DEFAULT_MODEL,
-                    label="Gemini Model",
-                    scale=2,
-                )
-            with gr.Row():
-                apply_session_btn = gr.Button("Apply for Session", variant="primary")
-                save_env_btn = gr.Button("Save to .env", variant="secondary")
-                local_mode_btn = gr.Button("Use Local Mode (Clear Key)")
+                with gr.Row():
+                    api_key_box = gr.Textbox(
+                        label="Gemini API Key",
+                        placeholder="Paste AIza... key here",
+                        type="password",
+                        scale=3,
+                    )
+                    model_dropdown = gr.Dropdown(
+                        choices=AVAILABLE_MODELS,
+                        value=get_active_model() if get_active_model() in AVAILABLE_MODELS else DEFAULT_MODEL,
+                        label="Gemini Model",
+                        scale=2,
+                    )
+                with gr.Row():
+                    apply_session_btn = gr.Button("Apply for Session", variant="primary")
+                    save_env_btn = gr.Button("Save to .env", variant="secondary")
+                    local_mode_btn = gr.Button("Use Local Mode (Clear Key)")
 
-            apply_session_btn.click(
-                lambda k, m: apply_api_settings(k, m, save_to_env=False),
-                inputs=[api_key_box, model_dropdown],
-                outputs=[status_md, api_key_box],
-            )
-            save_env_btn.click(
-                lambda k, m: apply_api_settings(k, m, save_to_env=True),
-                inputs=[api_key_box, model_dropdown],
-                outputs=[status_md, api_key_box],
-            )
-            local_mode_btn.click(
-                clear_api_key,
-                inputs=[],
-                outputs=[status_md, api_key_box],
-            )
+                apply_session_btn.click(
+                    lambda k, m: apply_api_settings(k, m, save_to_env=False),
+                    inputs=[api_key_box, model_dropdown],
+                    outputs=[status_md, api_key_box],
+                )
+                save_env_btn.click(
+                    lambda k, m: apply_api_settings(k, m, save_to_env=True),
+                    inputs=[api_key_box, model_dropdown],
+                    outputs=[status_md, api_key_box],
+                )
+                local_mode_btn.click(
+                    clear_api_key,
+                    inputs=[],
+                    outputs=[status_md, api_key_box],
+                )
 
         chatbot_ui = gr.ChatInterface(
             fn=chat,
+            multimodal=True,
+            textbox=gr.MultimodalTextbox(
+                file_count="multiple",
+                sources=["upload"],
+                placeholder="Ask M-fitness or attach pictures, meal photos, workout PDFs, CSV/TXT logs...",
+                show_label=False,
+            ),
             chatbot=gr.Chatbot(
                 height=500,
                 avatar_images=(
@@ -641,12 +811,12 @@ with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
                 ),
             ),
             title="M-fitness - Gym and Nutrition Assistant",
-            description="Chat with M-fitness about workouts, strength/hypertrophy programming, and healthy eating.",
+            description="Chat with M-fitness about workouts, strength/hypertrophy programming, and healthy eating — or attach pictures, meal photos, PDFs, and files.",
             examples=[
-                "Give me a 3-day full-body workout focused on strength.",
-                "How many grams of protein should I aim for if I weigh 75 kg and want to get stronger?",
-                "Make a simple 1-week meal plan for fat loss with high protein.",
-                "What is a good push/pull/legs split for hypertrophy?",
+                {"text": "Give me a 3-day full-body workout focused on strength.", "files": []},
+                {"text": "How many grams of protein should I aim for if I weigh 75 kg and want to get stronger?", "files": []},
+                {"text": "Make a simple 1-week meal plan for fat loss with high protein.", "files": []},
+                {"text": "What is a good push/pull/legs split for hypertrophy?", "files": []},
             ],
             save_history=True,
         )
@@ -677,29 +847,10 @@ with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
         demo_exercise.change(exercise_demo_html, [demo_exercise, demo_playing], demo_preview)
         demo_playing.change(exercise_demo_html, [demo_exercise, demo_playing], demo_preview)
 
-        gr.Markdown("### Group Studio Gallery\nClick any exercise card below to load its animated movement and muscle impact above.")
-        posture_gallery = gr.Gallery(
-            value=get_gallery_cards_for_group("Legs"),
-            columns=4,
-            height=340,
-            object_fit="contain",
-            show_label=False,
-        )
-        posture_gallery.select(
-            select_exercise_from_gallery,
-            inputs=[body_group_selector, demo_playing],
-            outputs=[demo_exercise, demo_preview],
-        )
-
-        with gr.Row():
-            search = gr.Textbox(
-                label="Quick search within selected group",
-                placeholder="e.g. squat, plank, press, curl",
-            )
-
+        gr.Markdown("### Exercises in Selected Group\nClick any row below to load its slow-motion human movement and targeted muscle effect above.")
         exercise_table = gr.Dataframe(
             headers=["Exercise", "Muscle Group", "Equipment", "Training Type", "Level"],
-            value=filter_exercises("", "Legs"),
+            value=filter_exercises("Legs"),
             datatype=["str", "str", "str", "str", "str"],
             interactive=False,
             wrap=True,
@@ -707,10 +858,9 @@ with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
 
         body_group_selector.change(
             on_select_body_group,
-            inputs=[body_group_selector, search, demo_playing],
-            outputs=[group_summary_html, demo_exercise, demo_preview, posture_gallery, exercise_table],
+            inputs=[body_group_selector, demo_playing],
+            outputs=[group_summary_html, demo_exercise, demo_preview, exercise_table],
         )
-        search.change(filter_exercises, [search, body_group_selector], exercise_table)
         exercise_table.select(
             select_exercise_from_table,
             inputs=[exercise_table, demo_playing],
@@ -718,20 +868,20 @@ with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
         )
 
     with gr.Tab("Personal Guide Training"):
-        _init_plan = get_active_training_plan()
-        _init_checkins = get_plan_checkins(int(_init_plan["id"])) if _init_plan else {}
-        _init_day = _default_day_for_plan(_init_plan)
-        _init_day_obj = _init_plan["days"][_init_day - 1] if _init_plan else None
-        _init_ci = _init_checkins.get(_init_day) if _init_plan else None
+        _init_plan = None
+        _init_checkins = {}
+        _init_day = 1
+        _init_day_obj = None
+        _init_ci = None
 
         gr.Markdown(
             "## Personal Guide Training\n"
             "Set your body goal (**Lean** or **Bulky**), choose **Veg / Non-Veg** nutrition, and pick your "
             "program length (**15, 30, 45, 60, or 90 days**). Track your workouts & meals daily and check your "
-            "**Nightly Planned vs. Achieved Report** every evening."
+            "**Nightly Planned vs. Achieved Report** every evening. *(🔒 Saved privately per browser session.)*"
         )
 
-        with gr.Accordion("1. Goal, Diet & Plan Duration Setup", open=(_init_plan is None)):
+        with gr.Accordion("1. Goal, Diet & Plan Duration Setup", open=True):
             with gr.Row():
                 pg_goal = gr.Dropdown(
                     choices=GOAL_OPTIONS,
@@ -884,6 +1034,7 @@ with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
         pg_generate_btn.click(
             on_generate_personal_plan,
             inputs=[
+                user_id_state,
                 pg_goal,
                 pg_diet,
                 pg_duration,
@@ -894,13 +1045,22 @@ with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
                 pg_focus,
                 pg_report_time,
             ],
+            outputs=[user_id_state, *_pg_outputs],
+        )
+        pg_day_dropdown.change(
+            on_select_plan_day,
+            inputs=[user_id_state, pg_day_dropdown],
             outputs=_pg_outputs,
         )
-        pg_day_dropdown.change(on_select_plan_day, inputs=[pg_day_dropdown], outputs=_pg_outputs)
-        pg_history_table.select(on_select_history_row, inputs=[], outputs=_pg_outputs)
+        pg_history_table.select(
+            on_select_history_row,
+            inputs=[user_id_state],
+            outputs=_pg_outputs,
+        )
         pg_save_checkin_btn.click(
             on_save_daily_checkin,
             inputs=[
+                user_id_state,
                 pg_day_dropdown,
                 pg_done_exercises,
                 pg_done_meals,
@@ -913,9 +1073,27 @@ with gr.Blocks(title="M-fitness - Gym and Nutrition Assistant") as demo:
             ],
             outputs=_pg_outputs,
         )
-        pg_mark_all_btn.click(on_mark_all_planned_done, inputs=[pg_day_dropdown], outputs=_pg_outputs)
-        pg_ai_review_btn.click(on_ai_nightly_review, inputs=[pg_day_dropdown], outputs=[pg_ai_review_md])
-        pg_export_pdf_btn.click(on_export_personal_plan_pdf, inputs=[pg_day_dropdown], outputs=[pg_export_file])
+        pg_mark_all_btn.click(
+            on_mark_all_planned_done,
+            inputs=[user_id_state, pg_day_dropdown],
+            outputs=_pg_outputs,
+        )
+        pg_ai_review_btn.click(
+            on_ai_nightly_review,
+            inputs=[user_id_state, pg_day_dropdown],
+            outputs=[pg_ai_review_md],
+        )
+        pg_export_pdf_btn.click(
+            on_export_personal_plan_pdf,
+            inputs=[user_id_state, pg_day_dropdown],
+            outputs=[pg_export_file],
+        )
+
+    demo.load(
+        init_user_session,
+        inputs=[user_id_state],
+        outputs=[user_id_state, *_pg_outputs],
+    )
 
 chatbot_ui.saved_conversations.secret = os.environ.get("GRADIO_SECRET")
 chatbot_ui.saved_conversations.storage_key = os.environ.get("GRADIO_STORAGE_KEY")
@@ -923,8 +1101,11 @@ chatbot_ui.saved_conversations.storage_key = os.environ.get("GRADIO_STORAGE_KEY"
 if __name__ == "__main__":
     gradio_temp = os.environ.get("GRADIO_TEMP_DIR") or tempfile.gettempdir()
     allowed_paths = [gradio_temp, str(ASSETS_DIR)]
-    demo.launch(
-        server_port=int(os.environ.get("GRADIO_SERVER_PORT", "7860")),
+    server_port = int(os.environ.get("PORT") or os.environ.get("GRADIO_SERVER_PORT", "7860"))
+    server_name = os.environ.get("GRADIO_SERVER_NAME") or ("0.0.0.0" if IS_PUBLIC_DEPLOY else "127.0.0.1")
+    demo.queue().launch(
+        server_name=server_name,
+        server_port=server_port,
         allowed_paths=allowed_paths,
         favicon_path=MFITNESS_ICON_PATH if os.path.isfile(MFITNESS_ICON_PATH) else None,
     )

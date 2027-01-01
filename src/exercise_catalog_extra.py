@@ -71,15 +71,14 @@ def _entry(
     effect: str,
     checkpoints: list[tuple[str, str]],
     axis: str = "vertical",
-    cycle_sec: float = 3.4,
+    cycle_sec: float = 5.6,
 ) -> Dict[str, object]:
     return {
         "slug": slug,
-        "mode": "studio_motion",
-        "motion_axis": axis,
+        "mode": "photo_pair",
         "width": 540,
         "height": 540,
-        "cycle_sec": cycle_sec,
+        "cycle_sec": max(4.6, float(cycle_sec)),
         "phase_labels": phase_labels,
         "cue": cue,
         "tempo": tempo,
