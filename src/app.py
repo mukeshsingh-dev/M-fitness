@@ -10,10 +10,9 @@ from pathlib import Path
 from typing import Any, List, Tuple
 
 from dotenv import load_dotenv
+import gc
 import gradio as gr
-from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_google_genai import ChatGoogleGenerativeAI
 
 from apple_watch import (
     APPLE_WATCH_MODELS,
@@ -468,6 +467,9 @@ def chat(message: Any, history: List[Any], request: gr.Request = None) -> Any:
 
     model = get_active_model()
     try:
+        from langchain.agents import create_agent
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
         llm = ChatGoogleGenerativeAI(
             model=model,
             temperature=0.3,
@@ -753,6 +755,8 @@ def on_ai_nightly_review(user_id: str, day_number: int, request: gr.Request = No
     )
     model = get_active_model()
     try:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
         llm = ChatGoogleGenerativeAI(model=model, temperature=0.3, google_api_key=key)
         resp = llm.invoke(prompt)
         return (content_to_text(resp.content).strip() or "Great work today—stay consistent tomorrow!").replace("~", "≈")
@@ -1267,6 +1271,8 @@ def on_ai_watch_insights(session_token: str, user_id: str, request: gr.Request =
     )
     model = get_active_model()
     try:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
         llm = ChatGoogleGenerativeAI(model=model, temperature=0.3, google_api_key=key)
         resp = llm.invoke(prompt)
         return (content_to_text(resp.content).strip() or "Great consistency on your Apple Watch metrics!").replace("~", "≈")
@@ -1960,6 +1966,7 @@ if __name__ == "__main__":
             return {"status": "ok", "service": "m-fitness"}
 
         demo.queue()
+        gc.collect()
         mounted_app = gr.mount_gradio_app(
             fastapi_app,
             demo,

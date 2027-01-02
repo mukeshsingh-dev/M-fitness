@@ -2,12 +2,13 @@
 FROM python:3.11-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2 \
     GRADIO_SERVER_NAME="0.0.0.0" \
     GRADIO_SERVER_PORT="7860" \
     GRADIO_TEMP_DIR="/tmp/gradio" \
     FITNESS_DB_PATH="/home/user/data/fitness.db" \
     HOME="/home/user" \
-    PATH="/home/user/.local/bin:$PATH"
+    PATH="/app/.venv/bin:/home/user/.local/bin:$PATH"
 
 # System dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -33,4 +34,4 @@ COPY --chown=user:user . .
 
 EXPOSE 7860
 
-CMD ["uv", "run", "python", "src/app.py"]
+CMD ["/app/.venv/bin/python", "src/app.py"]

@@ -1,5 +1,4 @@
 from langchain.tools import tool
-from markdown_pdf import MarkdownPdf, Section
 
 from db_operations import (
     add_sets,
@@ -54,6 +53,8 @@ def save_to_pdf_file(content: str) -> str:
     Returns:
         str: File path.
     """
+    from markdown_pdf import MarkdownPdf, Section
+
     path = build_file_path(".pdf")
     pdf = MarkdownPdf(toc_level=0)
     pdf.add_section(Section(content, toc=False))

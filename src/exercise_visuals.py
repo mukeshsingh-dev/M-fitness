@@ -607,6 +607,7 @@ EXERCISE_METADATA: Dict[str, Dict[str, object]] = {
 EXERCISE_METADATA.update(EXTRA_EXERCISE_METADATA)
 
 _ASSET_B64_CACHE: Dict[str, str] = {}
+_MAX_B64_CACHE = 6
 
 
 def _read_asset_b64(filename: str) -> Optional[str]:
@@ -616,6 +617,8 @@ def _read_asset_b64(filename: str) -> Optional[str]:
     if not path.is_file():
         return None
     data = base64.b64encode(path.read_bytes()).decode("ascii")
+    if len(_ASSET_B64_CACHE) >= _MAX_B64_CACHE:
+        _ASSET_B64_CACHE.pop(next(iter(_ASSET_B64_CACHE)))
     _ASSET_B64_CACHE[filename] = data
     return data
 
