@@ -1946,12 +1946,40 @@ if __name__ == "__main__":
     server_port = int(os.environ.get("PORT") or os.environ.get("GRADIO_SERVER_PORT", "7860"))
     server_name = os.environ.get("GRADIO_SERVER_NAME") or ("0.0.0.0" if IS_PUBLIC_DEPLOY else "127.0.0.1")
     share_public = os.environ.get("GRADIO_SHARE", "").strip().lower() in {"1", "true", "yes"}
-    demo.queue().launch(
-        server_name=server_name,
-        server_port=server_port,
-        share=share_public,
-        theme=build_mfitness_theme(),
-        css=CUSTOM_CSS,
-        allowed_paths=allowed_paths,
-        favicon_path=MFITNESS_ICON_PATH if os.path.isfile(MFITNESS_ICON_PATH) else None,
-    )
+    favicon = MFITNESS_ICON_PATH if os.path.isfile(MFITNESS_ICON_PATH) else None
+
+    if os.environ.get("RENDER") and not share_public:
+        # Production ASGI mount for Render Docker (avoids Gradio's localhost self-ping check)
+        from fastapi import FastAPI
+        import uvicorn
+
+        fastapi_app = FastAPI(title="M-fitness")
+
+        @fastapi_app.get("/healthz")
+        def _healthz():
+            return {"status": "ok", "service": "m-fitness"}
+
+        demo.queue()
+        mounted_app = gr.mount_gradio_app(
+            fastapi_app,
+            demo,
+            path="",
+            server_name="0.0.0.0",
+            server_port=server_port,
+            theme=build_mfitness_theme(),
+            css=CUSTOM_CSS,
+            allowed_paths=allowed_paths,
+            favicon_path=favicon,
+            ssr_mode=False,
+        )
+        uvicorn.run(mounted_app, host="0.0.0.0", port=server_port, proxy_headers=True, forwarded_allow_ips="*")
+    else:
+        demo.queue().launch(
+            server_name=server_name,
+            server_port=server_port,
+            share=share_public,
+            theme=build_mfitness_theme(),
+            css=CUSTOM_CSS,
+            allowed_paths=allowed_paths,
+            favicon_path=favicon,
+        )
