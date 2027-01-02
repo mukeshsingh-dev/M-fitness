@@ -380,5 +380,199 @@ class TestPersonalGuideTraining(unittest.TestCase):
             app.clear_api_key()
 
 
+from auth import (  # noqa: E402
+    DEMO_EMAIL,
+    DEMO_PASSWORD,
+    authenticate_user,
+    ensure_demo_user,
+    logout_session,
+    regenerate_watch_sync_token,
+    register_user,
+    verify_session_token,
+)
+from apple_watch import (  # noqa: E402
+    build_watch_history_rows,
+    compute_readiness_score,
+    connect_apple_watch,
+    disconnect_apple_watch,
+    import_apple_health_file,
+    ingest_watch_webhook,
+    render_watch_dashboard_html,
+    sync_latest_watch_to_personal_guide,
+    sync_sample_apple_watch_week,
+)
+from db_operations import get_health_metrics, get_watch_connection  # noqa: E402
+
+
+class TestAuthAndAppleWatch(unittest.TestCase):
+    def test_register_login_session_logout_and_validation(self):
+        # Validation guards
+        u_bad, err = register_user("A", "not-an-email", "123", "123")
+        self.assertIsNone(u_bad)
+        self.assertIsNotNone(err)
+
+        u_mismatch, err = register_user("Mukesh Singh", "mukesh@example.com", "strongpass", "different")
+        self.assertIsNone(u_mismatch)
+        self.assertIn("match", err.lower())
+
+        # Valid registration
+        user, err = register_user("Mukesh Singh", "mukesh@example.com", "strongpass", "strongpass")
+        self.assertIsNone(err)
+        self.assertIsNotNone(user)
+        self.assertTrue(user["session_token"].startswith("mfs_"))
+        self.assertTrue(user["watch_sync_token"].startswith("mfw_"))
+
+        # Duplicate email rejected
+        dup, dup_err = register_user("Mukesh Two", "mukesh@example.com", "strongpass", "strongpass")
+        self.assertIsNone(dup)
+        self.assertIn("already exists", dup_err.lower())
+
+        # Wrong password rejected
+        bad_auth, bad_err = authenticate_user("mukesh@example.com", "wrongpass")
+        self.assertIsNone(bad_auth)
+        self.assertIn("invalid", bad_err.lower())
+
+        # Correct login rotates session token and verifies cleanly
+        logged_in, ok_err = authenticate_user("mukesh@example.com", "strongpass")
+        self.assertIsNone(ok_err)
+        verified = verify_session_token(logged_in["session_token"])
+        self.assertIsNotNone(verified)
+        self.assertEqual(verified["email"], "mukesh@example.com")
+
+        # Sign out invalidates token
+        logout_session(logged_in["session_token"])
+        self.assertIsNone(verify_session_token(logged_in["session_token"]))
+
+        # Built-in Demo user works for 1-click login
+        demo_u = ensure_demo_user()
+        self.assertEqual(demo_u["email"], DEMO_EMAIL)
+        reauth, rerr = authenticate_user(DEMO_EMAIL, DEMO_PASSWORD)
+        self.assertIsNone(rerr)
+        self.assertIsNotNone(reauth)
+
+    def test_apple_watch_xml_zip_json_csv_webhook_and_isolation(self):
+        import json as _json
+        import zipfile as _zipfile
+
+        u1, _ = register_user("Watch User One", "watch1@example.com", "pass1234", "pass1234")
+        u2, _ = register_user("Watch User Two", "watch2@example.com", "pass1234", "pass1234")
+        assert u1 and u2
+
+        # 1. Sample 7-day watch sync for User 1
+        conn = sync_sample_apple_watch_week("Apple Watch Ultra 2", 10000, 7.5, user_id=u1["user_id"])
+        self.assertTrue(conn["connected"])
+        hist1 = get_health_metrics(limit=10, user_id=u1["user_id"])
+        self.assertEqual(len(hist1), 7)
+        score, label, _ = compute_readiness_score(hist1[0], 10000, 7.5)
+        self.assertGreaterEqual(score, 70)
+        dash_html = render_watch_dashboard_html(conn, hist1)
+        self.assertIn("Apple Watch Ultra 2", dash_html)
+        self.assertIn("Steps", dash_html)
+        self.assertIn("Heart Rate", dash_html)
+        self.assertIn("Sleep Tracking", dash_html)
+        self.assertEqual(len(build_watch_history_rows(hist1)), 7)
+
+        # User 2 must NOT see User 1's watch connection or health metrics
+        self.assertFalse(get_watch_connection(u2["user_id"])["connected"])
+        self.assertEqual(len(get_health_metrics(limit=10, user_id=u2["user_id"])), 0)
+
+        # 2. Live Apple Shortcuts webhook API (Gradio gr.api handler)
+        payload = {
+            "date": "2026-12-31",
+            "steps": 11450,
+            "walking_distance_km": 8.6,
+            "walking_minutes": 82,
+            "avg_heart_rate": 73,
+            "resting_heart_rate": 55,
+            "max_heart_rate": 156,
+            "sleep_hours": 8.1,
+            "sleep_deep_hrs": 1.9,
+            "sleep_rem_hrs": 2.0,
+            "sleep_core_hrs": 4.2,
+            "active_calories": 640,
+            "device_name": "Apple Watch Series 10",
+        }
+        api_res = _json.loads(app.api_apple_watch_sync(u2["watch_sync_token"], _json.dumps(payload)))
+        self.assertTrue(api_res["ok"])
+        self.assertEqual(api_res["account"], "watch2@example.com")
+        hist2 = get_health_metrics(limit=5, user_id=u2["user_id"])
+        self.assertEqual(hist2[0]["steps"], 11450)
+        self.assertEqual(hist2[0]["resting_heart_rate"], 55.0)
+        self.assertEqual(hist2[0]["sleep_hours"], 8.1)
+
+        # Invalid/rotated token rejected
+        old_tok = u2["watch_sync_token"]
+        new_tok = regenerate_watch_sync_token(u2["id"])
+        self.assertNotEqual(old_tok, new_tok)
+        bad_res = ingest_watch_webhook(old_tok, payload)
+        self.assertFalse(bad_res["ok"])
+
+        # 3. Real Apple Health export.xml inside export.zip parser
+        sample_xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <HealthData locale="en_US">
+          <Record type="HKQuantityTypeIdentifierStepCount" unit="count" value="4200" startDate="2026-12-29 08:00:00 -0800" endDate="2026-12-29 08:45:00 -0800"/>
+          <Record type="HKQuantityTypeIdentifierStepCount" unit="count" value="5300" startDate="2026-12-29 17:00:00 -0800" endDate="2026-12-29 17:50:00 -0800"/>
+          <Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km" value="7.1" startDate="2026-12-29 08:00:00 -0800" endDate="2026-12-29 17:50:00 -0800"/>
+          <Record type="HKQuantityTypeIdentifierHeartRate" unit="count/min" value="72" startDate="2026-12-29 09:00:00 -0800" endDate="2026-12-29 09:01:00 -0800"/>
+          <Record type="HKQuantityTypeIdentifierHeartRate" unit="count/min" value="148" startDate="2026-12-29 17:20:00 -0800" endDate="2026-12-29 17:21:00 -0800"/>
+          <Record type="HKQuantityTypeIdentifierRestingHeartRate" unit="count/min" value="56" startDate="2026-12-29 07:00:00 -0800" endDate="2026-12-29 07:05:00 -0800"/>
+          <Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal" value="530" startDate="2026-12-29 08:00:00 -0800" endDate="2026-12-29 18:00:00 -0800"/>
+          <Record type="HKCategoryTypeIdentifierSleepAnalysis" value="HKCategoryValueSleepAnalysisAsleepDeep" startDate="2026-12-29 00:00:00 -0800" endDate="2026-12-29 01:30:00 -0800"/>
+          <Record type="HKCategoryTypeIdentifierSleepAnalysis" value="HKCategoryValueSleepAnalysisAsleepREM" startDate="2026-12-29 01:30:00 -0800" endDate="2026-12-29 03:30:00 -0800"/>
+          <Record type="HKCategoryTypeIdentifierSleepAnalysis" value="HKCategoryValueSleepAnalysisAsleepCore" startDate="2026-12-29 03:30:00 -0800" endDate="2026-12-29 07:30:00 -0800"/>
+        </HealthData>
+        """
+        zip_path = Path(_TEST_TMPDIR.name) / "apple_health_export.zip"
+        with _zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("apple_health_export/export.xml", sample_xml)
+        cnt, msg = import_apple_health_file(str(zip_path), user_id=u2["user_id"])
+        self.assertEqual(cnt, 1, msg)
+        by_date = {r["metric_date"]: r for r in get_health_metrics(limit=10, user_id=u2["user_id"])}
+        self.assertIn("2026-12-29", by_date)
+        rec = by_date["2026-12-29"]
+        self.assertEqual(rec["steps"], 9500)
+        self.assertAlmostEqual(rec["walking_distance_km"], 7.1, places=1)
+        self.assertEqual(rec["resting_heart_rate"], 56.0)
+        self.assertEqual(rec["max_heart_rate"], 148.0)
+        self.assertAlmostEqual(rec["sleep_hours"], 7.5, places=1)
+        self.assertAlmostEqual(rec["sleep_deep_hrs"], 1.5, places=1)
+        self.assertAlmostEqual(rec["sleep_rem_hrs"], 2.0, places=1)
+
+        # 4. Sync Apple Watch sleep & walking into Personal Guide check-in
+        from db_operations import set_current_user_id as _set_uid
+        _set_uid(u1["user_id"])
+        generate_personal_plan(
+            goal="Lean / Fat Loss (Cut & Tone)",
+            diet_type="Vegetarian (Veg)",
+            duration_days=15,
+            weight_kg=74.0,
+            height_cm=175.0,
+            age=26,
+            level="Intermediate",
+            focus_area="Core & Abs",
+            report_time="21:00 (9:00 PM)",
+        )
+        sync_msg = sync_latest_watch_to_personal_guide(u1["user_id"])
+        self.assertIn("Synced Apple Watch", sync_msg)
+
+        # 5. Live Bluetooth Heart Rate session save + Connection Banner
+        from apple_watch import render_watch_connection_banner_html
+        ble_out = app.on_save_ble_hr_session(
+            u1["session_token"],
+            u1["user_id"],
+            _json.dumps({"ok": True, "device": "HeartCast Apple Watch", "avg_hr": 76.5, "min_hr": 57.0, "max_hr": 144.0, "samples": 18}),
+        )
+        self.assertIn("APPLE WATCH CONNECTED", ble_out[1])
+        self.assertIn("HeartCast Apple Watch", ble_out[3])
+        banner_html = render_watch_connection_banner_html(get_watch_connection(u1["user_id"]), u1["watch_sync_token"], "https://demo.gradio.live")
+        self.assertIn("https://demo.gradio.live/gradio_api/call/apple_watch_sync", banner_html)
+
+        # 6. Disconnect preserves history
+        disc = disconnect_apple_watch(u1["user_id"])
+        self.assertFalse(disc["connected"])
+        self.assertEqual(len(get_health_metrics(limit=10, user_id=u1["user_id"])), 7)
+        _set_uid("default")
+
+
 if __name__ == "__main__":
     unittest.main()

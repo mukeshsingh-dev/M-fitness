@@ -738,8 +738,8 @@ def render_nightly_report_html(
         for e in day_obj["exercises"]
     )
     meal_checklist = "".join(
-        f'<div style="font-size:12.5px; padding:3px 0; color:{"#15803d" if m["slot"] in done_meals else "#6b7280"};">'
-        f'{"✅" if m["slot"] in done_meals else "⬜"} <strong>{escape(m["slot"])}</strong> ({m["calories"]} kcal · {m["protein_g"]}g P)</div>'
+        f'<div style="font-size:12.5px; padding:3px 0; color:{"#15803d" if m["slot"] in done_meals else "#475569"};">'
+        f'{"✅" if m["slot"] in done_meals else "⬜"} <strong style="color:{"#15803d" if m["slot"] in done_meals else "#1e293b"};">{escape(m["slot"])}</strong> ({m["calories"]} kcal · {m["protein_g"]}g P)</div>'
         for m in day_obj["meals"]
     )
 
@@ -798,27 +798,27 @@ def render_nightly_report_html(
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(165px, 1fr)); gap:10px; margin-bottom:14px;">
         <div style="background:#ffffff; color:#111827; border-radius:12px; padding:11px 13px;">
           <div style="font-size:11px; font-weight:700; color:#6b7280;">WORKOUT (PLANNED vs DONE)</div>
-          <div style="font-size:16px; font-weight:800; margin-top:2px;">{stats['ex_done']} / {stats['ex_total']} exercises</div>
+          <div style="font-size:16px; font-weight:800; color:#0f172a; margin-top:2px;">{stats['ex_done']} / {stats['ex_total']} exercises</div>
           {_bar_html(stats['ex_pct'], '#16a34a')}
         </div>
         <div style="background:#ffffff; color:#111827; border-radius:12px; padding:11px 13px;">
           <div style="font-size:11px; font-weight:700; color:#6b7280;">DIET MEALS ({escape(plan['diet_type'].split()[0].upper())})</div>
-          <div style="font-size:16px; font-weight:800; margin-top:2px;">{stats['meal_done']} / {stats['meal_total']} meals</div>
+          <div style="font-size:16px; font-weight:800; color:#0f172a; margin-top:2px;">{stats['meal_done']} / {stats['meal_total']} meals</div>
           {_bar_html(stats['meal_pct'], '#059669')}
         </div>
         <div style="background:#ffffff; color:#111827; border-radius:12px; padding:11px 13px;">
           <div style="font-size:11px; font-weight:700; color:#6b7280;">PROTEIN ACHIEVED</div>
-          <div style="font-size:16px; font-weight:800; margin-top:2px;">{stats['prot_actual']:g}g / {stats['prot_target']:g}g</div>
+          <div style="font-size:16px; font-weight:800; color:#0f172a; margin-top:2px;">{stats['prot_actual']:g}g / {stats['prot_target']:g}g</div>
           {_bar_html(stats['prot_pct'], '#ef4444')}
         </div>
         <div style="background:#ffffff; color:#111827; border-radius:12px; padding:11px 13px;">
           <div style="font-size:11px; font-weight:700; color:#6b7280;">CALORIES ACHIEVED</div>
-          <div style="font-size:16px; font-weight:800; margin-top:2px;">{stats['cal_actual']:,.0f} / {stats['cal_target']:,.0f}</div>
+          <div style="font-size:16px; font-weight:800; color:#0f172a; margin-top:2px;">{stats['cal_actual']:,.0f} / {stats['cal_target']:,.0f}</div>
           {_bar_html(stats['cal_pct'], '#f97316')}
         </div>
         <div style="background:#ffffff; color:#111827; border-radius:12px; padding:11px 13px;">
           <div style="font-size:11px; font-weight:700; color:#6b7280;">WATER / SLEEP</div>
-          <div style="font-size:15px; font-weight:800; margin-top:2px;">{stats['water_actual']:g}L / {stats['water_target']:g}L · {stats['sleep_actual']:g}h</div>
+          <div style="font-size:15px; font-weight:800; color:#0f172a; margin-top:2px;">{stats['water_actual']:g}L / {stats['water_target']:g}L · {stats['sleep_actual']:g}h</div>
           {_bar_html(stats['water_pct'], '#0284c7')}
         </div>
       </div>

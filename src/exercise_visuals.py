@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 from exercise_catalog_extra import EXTRA_EXERCISES, EXTRA_EXERCISE_METADATA
 from muscle_map import muscle_map_data_uri
+from ui_theme import GROUP_COLORS
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 EXERCISES_ASSETS_DIR = ASSETS_DIR / "exercises"
@@ -124,7 +125,7 @@ def get_gallery_cards_for_group(group: str) -> List[Tuple[str, str]]:
 
 
 def render_group_summary_html(selected_group: str) -> str:
-    """Render a clean group-wise overview strip showing muscle groups and exercise counts."""
+    """Render a colorful, decent group-wise overview strip showing muscle groups and exercise pills."""
     cards = []
     icons = {
         "Legs": "🦵",
@@ -138,25 +139,33 @@ def render_group_summary_html(selected_group: str) -> str:
     groups_to_show = EXERCISE_GROUP_ORDER if selected_group == "All Groups" else [selected_group]
     for grp in groups_to_show:
         ex_list = EXERCISE_GROUPS.get(grp, [])
+        accent, soft_bg, border_col, text_col = GROUP_COLORS.get(
+            grp, ("#f97316", "#fff7ed", "#fdba74", "#c2410c")
+        )
         pills = "".join(
-            f'<span style="display:inline-block;padding:3px 8px;margin:2px 4px 2px 0;border-radius:999px;'
-            f'background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:12px;font-weight:600;">{escape(e)}</span>'
+            f'<span style="display:inline-block;padding:4px 9px;margin:2px 4px 2px 0;border-radius:999px;'
+            f'background:{soft_bg};border:1px solid {border_col};color:{text_col};font-size:12px;font-weight:600;">{escape(e)}</span>'
             for e in ex_list
         )
         cards.append(
             f"""
-            <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:10px 12px;">
-              <div style="font-size:13px;font-weight:700;color:#111827;margin-bottom:6px;">
-                {icons.get(grp, '🏋️')} {escape(grp)}
-                <span style="font-size:11px;font-weight:600;color:#6b7280;">({len(ex_list)})</span>
+            <div class="mf-card-hover" style="background:linear-gradient(135deg, #ffffff 0%, {soft_bg} 100%);
+                        border:1px solid {border_col};border-left:4px solid {accent};
+                        border-radius:14px;padding:12px 14px;box-shadow:0 4px 14px rgba(15,23,42,0.06);">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                <span style="font-size:14px;font-weight:800;color:#0f172a;">
+                  {icons.get(grp, '🏋️')} {escape(grp)}
+                </span>
+                <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;
+                             background:{accent};color:#ffffff;">{len(ex_list)} exercises</span>
               </div>
               <div>{pills}</div>
             </div>
             """
         )
     return (
-        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;'
-        'font-family:system-ui,-apple-system,sans-serif;">'
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;'
+        'font-family:\'Plus Jakarta Sans\',system-ui,-apple-system,sans-serif;">'
         + "".join(cards)
         + "</div>"
     )
@@ -767,18 +776,19 @@ def exercise_demo_html(exercise_name: str, playing: bool = True) -> str:
     )
 
     return f"""
-    <div style="border:1px solid #e5e7eb; border-radius:18px; padding:18px;
-                background:linear-gradient(135deg, #fff7ed 0%, #ffffff 55%, #f8fafc 100%);
-                color:#171717; font-family:system-ui, -apple-system, sans-serif;">
+    <div style="border:1px solid #e2e8f0; border-radius:20px; padding:20px;
+                background:linear-gradient(135deg, #fff7ed 0%, #ffffff 48%, #f0fdf4 100%);
+                box-shadow:0 10px 30px rgba(15, 23, 42, 0.08);
+                color:#171717; font-family:'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;">
       <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:14px;">
         <div>
-          <h3 style="margin:0; font-size:21px; font-weight:700; color:#171717;">{title}</h3>
-          <p style="margin:4px 0 0; font-size:14px; color:#525252;">{cue}</p>
+          <h3 style="margin:0; font-size:22px; font-weight:800; color:#0f172a; letter-spacing:-0.01em;">{title}</h3>
+          <p style="margin:4px 0 0; font-size:14px; color:#475569;">{cue}</p>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-          <span style="padding:5px 10px; border-radius:999px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; font-size:12px; font-weight:700;">🎯 {muscles}</span>
-          <span style="padding:5px 10px; border-radius:999px; background:#f4f4f5; border:1px solid #d4d4d8; color:#27272a; font-size:12px; font-weight:600;">{tempo}</span>
-          <span style="padding:5px 10px; border-radius:999px; background:{badge_bg}; color:#ffffff; font-size:12px; font-weight:700;">{status_badge}</span>
+          <span style="padding:5px 11px; border-radius:999px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; font-size:12px; font-weight:700;">🎯 {muscles}</span>
+          <span style="padding:5px 11px; border-radius:999px; background:#eef2ff; border:1px solid #c7d2fe; color:#4338ca; font-size:12px; font-weight:700;">⏱ {tempo}</span>
+          <span style="padding:5px 11px; border-radius:999px; background:{badge_bg}; color:#ffffff; font-size:12px; font-weight:700; box-shadow:0 3px 10px rgba(0,0,0,0.14);">{status_badge}</span>
         </div>
       </div>
 
@@ -794,10 +804,10 @@ def exercise_demo_html(exercise_name: str, playing: bool = True) -> str:
           <div style="background:#ffffff; border:1px solid #e5e7eb; border-radius:14px; padding:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
               <div style="font-size:14px; font-weight:700; color:#111827;">Muscle Impact &amp; Exercise Effect</div>
-              <div style="display:flex; gap:8px; font-size:11px; font-weight:600; color:#4b5563;">
-                <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ef4444;margin-right:3px;"></span>Primary</span>
-                <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;margin-right:3px;"></span>Secondary</span>
-                <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#84cc16;margin-right:3px;"></span>Stabilizer</span>
+              <div style="display:flex; gap:8px; font-size:11px; font-weight:700; color:#374151;">
+                <span style="color:#374151;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ef4444;margin-right:3px;"></span>Primary</span>
+                <span style="color:#374151;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;margin-right:3px;"></span>Secondary</span>
+                <span style="color:#374151;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#84cc16;margin-right:3px;"></span>Stabilizer</span>
               </div>
             </div>
             <img src="{heatmap_uri}" alt="Front and back muscle activation heatmap for {title}"

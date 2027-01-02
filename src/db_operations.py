@@ -133,11 +133,60 @@ def init_db():
                 FOREIGN KEY(plan_id) REFERENCES training_plans(id) ON DELETE CASCADE
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                session_token TEXT,
+                watch_sync_token TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                last_login_at TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS watch_connections (
+                user_id TEXT PRIMARY KEY,
+                connected INTEGER NOT NULL DEFAULT 0,
+                device_name TEXT NOT NULL DEFAULT 'Apple Watch Series 10',
+                sync_method TEXT NOT NULL DEFAULT 'Apple Shortcuts Live Sync (Recommended)',
+                step_goal INTEGER NOT NULL DEFAULT 10000,
+                sleep_goal_hrs REAL NOT NULL DEFAULT 7.5,
+                last_synced_at TEXT,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS health_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL DEFAULT 'default',
+                metric_date TEXT NOT NULL,
+                steps INTEGER NOT NULL DEFAULT 0,
+                walking_distance_km REAL NOT NULL DEFAULT 0.0,
+                walking_minutes REAL NOT NULL DEFAULT 0.0,
+                active_calories REAL NOT NULL DEFAULT 0.0,
+                avg_heart_rate REAL,
+                resting_heart_rate REAL,
+                max_heart_rate REAL,
+                sleep_hours REAL NOT NULL DEFAULT 0.0,
+                sleep_deep_hrs REAL NOT NULL DEFAULT 0.0,
+                sleep_rem_hrs REAL NOT NULL DEFAULT 0.0,
+                sleep_core_hrs REAL NOT NULL DEFAULT 0.0,
+                source TEXT NOT NULL DEFAULT 'Apple Watch',
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, metric_date)
+            )
+        """)
         # Backward-compatible migration for existing local fitness.db files
         _ensure_column(conn, "workouts", "user_id", "TEXT NOT NULL DEFAULT 'default'")
         _ensure_column(conn, "training_plans", "user_id", "TEXT NOT NULL DEFAULT 'default'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_workouts_user ON workouts(user_id, id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_plans_user ON training_plans(user_id, id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_health_user_date ON health_metrics(user_id, metric_date DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_users_session ON users(session_token)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_users_watch_token ON users(watch_sync_token)")
 
 
 def create_workout(
@@ -464,6 +513,202 @@ def get_plan_checkins(plan_id: int) -> Dict[int, Dict[str, Any]]:
             "updated_at": row[10],
         }
     return result
+
+
+def upsert_watch_connection(
+    connected: bool,
+    device_name: str = "Apple Watch Series 10",
+    sync_method: str = "Apple Shortcuts Live Sync (Recommended)",
+    step_goal: int = 10000,
+    sleep_goal_hrs: float = 7.5,
+    last_synced_at: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create or update the active user's Apple Watch connection state."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    sync_ts = last_synced_at or (now_iso if connected else None)
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT last_synced_at FROM watch_connections WHERE user_id = ?", (uid,)
+        ).fetchone()
+        if sync_ts is None and existing:
+            sync_ts = existing[0]
+        conn.execute(
+            """
+            INSERT INTO watch_connections (
+                user_id, connected, device_name, sync_method,
+                step_goal, sleep_goal_hrs, last_synced_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                connected = excluded.connected,
+                device_name = excluded.device_name,
+                sync_method = excluded.sync_method,
+                step_goal = excluded.step_goal,
+                sleep_goal_hrs = excluded.sleep_goal_hrs,
+                last_synced_at = COALESCE(excluded.last_synced_at, watch_connections.last_synced_at),
+                updated_at = excluded.updated_at
+            """,
+            (
+                uid,
+                1 if connected else 0,
+                (device_name or "Apple Watch Series 10").strip()[:80],
+                (sync_method or "Apple Shortcuts Live Sync (Recommended)").strip()[:80],
+                max(1000, min(50000, int(step_goal or 10000))),
+                max(4.0, min(12.0, float(sleep_goal_hrs or 7.5))),
+                sync_ts,
+                now_iso,
+            ),
+        )
+    return get_watch_connection(uid)
+
+
+def get_watch_connection(user_id: Optional[str] = None) -> Dict[str, Any]:
+    """Return the active user's Apple Watch connection settings."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT connected, device_name, sync_method, step_goal, sleep_goal_hrs, last_synced_at, updated_at
+            FROM watch_connections
+            WHERE user_id = ?
+            """,
+            (uid,),
+        ).fetchone()
+    if not row:
+        return {
+            "user_id": uid,
+            "connected": False,
+            "device_name": "Apple Watch Series 10",
+            "sync_method": "Apple Shortcuts Live Sync (Recommended)",
+            "step_goal": 10000,
+            "sleep_goal_hrs": 7.5,
+            "last_synced_at": None,
+            "updated_at": None,
+        }
+    return {
+        "user_id": uid,
+        "connected": bool(row[0]),
+        "device_name": row[1],
+        "sync_method": row[2],
+        "step_goal": int(row[3]),
+        "sleep_goal_hrs": float(row[4]),
+        "last_synced_at": row[5],
+        "updated_at": row[6],
+    }
+
+
+def upsert_health_metric(
+    metric_date: str,
+    steps: int = 0,
+    walking_distance_km: float = 0.0,
+    walking_minutes: float = 0.0,
+    active_calories: float = 0.0,
+    avg_heart_rate: Optional[float] = None,
+    resting_heart_rate: Optional[float] = None,
+    max_heart_rate: Optional[float] = None,
+    sleep_hours: float = 0.0,
+    sleep_deep_hrs: float = 0.0,
+    sleep_rem_hrs: float = 0.0,
+    sleep_core_hrs: float = 0.0,
+    source: str = "Apple Watch",
+    user_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create or update one day's Apple Watch health telemetry for the active user."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
+    updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO health_metrics (
+                user_id, metric_date, steps, walking_distance_km, walking_minutes,
+                active_calories, avg_heart_rate, resting_heart_rate, max_heart_rate,
+                sleep_hours, sleep_deep_hrs, sleep_rem_hrs, sleep_core_hrs,
+                source, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, metric_date) DO UPDATE SET
+                steps = excluded.steps,
+                walking_distance_km = excluded.walking_distance_km,
+                walking_minutes = excluded.walking_minutes,
+                active_calories = excluded.active_calories,
+                avg_heart_rate = excluded.avg_heart_rate,
+                resting_heart_rate = excluded.resting_heart_rate,
+                max_heart_rate = excluded.max_heart_rate,
+                sleep_hours = excluded.sleep_hours,
+                sleep_deep_hrs = excluded.sleep_deep_hrs,
+                sleep_rem_hrs = excluded.sleep_rem_hrs,
+                sleep_core_hrs = excluded.sleep_core_hrs,
+                source = excluded.source,
+                updated_at = excluded.updated_at
+            """,
+            (
+                uid,
+                metric_date,
+                max(0, int(round(steps or 0))),
+                round(max(0.0, float(walking_distance_km or 0.0)), 2),
+                round(max(0.0, float(walking_minutes or 0.0)), 1),
+                round(max(0.0, float(active_calories or 0.0)), 1),
+                round(float(avg_heart_rate), 1) if avg_heart_rate is not None else None,
+                round(float(resting_heart_rate), 1) if resting_heart_rate is not None else None,
+                round(float(max_heart_rate), 1) if max_heart_rate is not None else None,
+                round(max(0.0, float(sleep_hours or 0.0)), 2),
+                round(max(0.0, float(sleep_deep_hrs or 0.0)), 2),
+                round(max(0.0, float(sleep_rem_hrs or 0.0)), 2),
+                round(max(0.0, float(sleep_core_hrs or 0.0)), 2),
+                (source or "Apple Watch").strip()[:60],
+                updated_at,
+            ),
+        )
+    rows = get_health_metrics(limit=1, user_id=uid)
+    for r in rows:
+        if r["metric_date"] == metric_date:
+            return r
+    return {"metric_date": metric_date, "steps": steps}
+
+
+def get_health_metrics(
+    limit: int = 14, user_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Return recent Apple Watch daily health records sorted newest first."""
+    uid = (user_id or get_current_user_id()).strip() or "default"
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT metric_date, steps, walking_distance_km, walking_minutes,
+                   active_calories, avg_heart_rate, resting_heart_rate, max_heart_rate,
+                   sleep_hours, sleep_deep_hrs, sleep_rem_hrs, sleep_core_hrs,
+                   source, updated_at
+            FROM health_metrics
+            WHERE user_id = ?
+            ORDER BY metric_date DESC
+            LIMIT ?
+            """,
+            (uid, int(limit)),
+        ).fetchall()
+    return [
+        {
+            "metric_date": r[0],
+            "steps": int(r[1] or 0),
+            "walking_distance_km": float(r[2] or 0.0),
+            "walking_minutes": float(r[3] or 0.0),
+            "active_calories": float(r[4] or 0.0),
+            "avg_heart_rate": float(r[5]) if r[5] is not None else None,
+            "resting_heart_rate": float(r[6]) if r[6] is not None else None,
+            "max_heart_rate": float(r[7]) if r[7] is not None else None,
+            "sleep_hours": float(r[8] or 0.0),
+            "sleep_deep_hrs": float(r[9] or 0.0),
+            "sleep_rem_hrs": float(r[10] or 0.0),
+            "sleep_core_hrs": float(r[11] or 0.0),
+            "source": r[12] or "Apple Watch",
+            "updated_at": r[13],
+        }
+        for r in rows
+    ]
+
+
+def get_latest_health_metric(user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    rows = get_health_metrics(limit=1, user_id=user_id)
+    return rows[0] if rows else None
 
 
 init_db()
